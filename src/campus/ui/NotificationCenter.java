@@ -13,8 +13,8 @@ public final class NotificationCenter implements AutoCloseable {
         try{
             if(!GraphicsEnvironment.isHeadless()&&SystemTray.isSupported()){
                 BufferedImage image=new BufferedImage(24,24,BufferedImage.TYPE_INT_ARGB);Graphics2D g=image.createGraphics();
-                g.setColor(Theme.BLUE);g.fillOval(1,1,22,22);g.setColor(Color.WHITE);g.setFont(new Font(Font.SANS_SERIF,Font.BOLD,16));g.drawString("C",6,18);g.dispose();
-                tray=new TrayIcon(image,"캠퍼스 플래너 알림");tray.setImageAutoSize(true);SystemTray.getSystemTray().add(tray);
+                g.setColor(Theme.BLUE);g.fillOval(1,1,22,22);g.setColor(Color.WHITE);g.setFont(new Font(Font.SANS_SERIF,Font.BOLD,16));g.drawString("D",6,18);g.dispose();
+                tray=new TrayIcon(image,"Dispatcher 알림");tray.setImageAutoSize(true);SystemTray.getSystemTray().add(tray);
             }
         }catch(AWTException|RuntimeException e){tray=null;}
     }

@@ -63,9 +63,9 @@ public final class App {
             });
         } catch(Exception ex) {
             Path statePath=state;
-            System.err.println("Campus planner startup failed: "+ex.getMessage());
+            System.err.println("Dispatcher startup failed: "+ex.getMessage());
             SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(null,
-                    "캠퍼스 플래너를 열지 못했습니다.\n"+ex.getMessage()+"\n\nOSM 파일과 저장 파일을 확인해 주세요.\n저장 파일: "+statePath,
+                    "Dispatcher를 열지 못했습니다.\n"+ex.getMessage()+"\n\nOSM 파일과 저장 파일을 확인해 주세요.\n저장 파일: "+statePath,
                     "시작 오류",JOptionPane.ERROR_MESSAGE));
         }
     }
