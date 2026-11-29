@@ -20,19 +20,30 @@ public final class EmptyFolderCleanup {
         for(Path path:entries.stream().sorted(Comparator.reverseOrder()).toList()) {
             service.checked(path);
             if(!Files.exists(path,LinkOption.NOFOLLOW_LINKS))continue;
-            // 읽기 전용 해제는 삭제 대상이 비어 있음을 다시 확인한 뒤에만 한다.
-            try(var contents=Files.newDirectoryStream(path)) { if(contents.iterator().hasNext())return false; }
-            DosFileAttributeView dos=Files.getFileAttributeView(path,DosFileAttributeView.class,LinkOption.NOFOLLOW_LINKS);
-            boolean readOnly=dos!=null&&dos.readAttributes().isReadOnly();
-            if(readOnly)dos.setReadOnly(false);
-            try { Files.delete(path); }
-            catch(IOException failure) {
-                if(readOnly&&Files.exists(path,LinkOption.NOFOLLOW_LINKS)) {
-                    try { dos.setReadOnly(true); } catch(IOException restore) { failure.addSuppressed(restore); }
-                }
-                throw failure;
-            }
+            if (!removeIfEmpty(path)) return false;
         }
         return true;
+    }
+
+    static boolean removeIfEmpty(Path directory) throws IOException {
+        try (var contents = Files.newDirectoryStream(directory)) {
+            if (contents.iterator().hasNext()) return false;
+        } catch (NoSuchFileException ex) {
+            return true;
+        }
+        DosFileAttributeView dos = Files.getFileAttributeView(directory, DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+        boolean readOnly = dos != null && dos.readAttributes().isReadOnly();
+        if (readOnly) dos.setReadOnly(false);
+        try {
+            Files.deleteIfExists(directory);
+            return true;
+        } catch (IOException failure) {
+            if (readOnly && Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+                try { dos.setReadOnly(true); }
+                catch (IOException restore) { failure.addSuppressed(restore); throw failure; }
+            }
+            if (failure instanceof DirectoryNotEmptyException) return false;
+            throw failure;
+        }
     }
 }

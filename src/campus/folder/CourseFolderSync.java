@@ -36,6 +36,8 @@ public final class CourseFolderSync {
         boolean migrated=migration.migrate();
         Properties next=current();
         boolean changed=!next.equals(previous);
+        Set<Path> activeFolders = new HashSet<>();
+        for (Object value : next.values()) activeFolders.add(service.getRoot().resolve(value.toString()));
         Map<String,Set<String>> transfers=new TreeMap<>();
         for(String id:next.stringPropertyNames()) {
             String old=previous.getProperty(id),target=next.getProperty(id);
@@ -52,7 +54,7 @@ public final class CourseFolderSync {
             Path from=service.checked(service.getRoot().resolve(transfer.getKey()));
             List<String> targets=new ArrayList<>(transfer.getValue());
             Path relative = Path.of(transfer.getKey());
-            boolean retain = next.containsValue(transfer.getKey());
+            boolean retain = activeFolders.contains(from);
             for (int i = 0; i < targets.size(); i++) {
                 Path to = service.checked(service.getRoot().resolve(targets.get(i)));
                 Path targetRelative = Path.of(targets.get(i));
@@ -62,16 +64,38 @@ public final class CourseFolderSync {
                 if (Files.exists(from)) merge(from, to, copy, semesterChanged);
             }
         }
-        for(Object value:new HashSet<>(next.values()))Files.createDirectories(service.checked(service.getRoot().resolve(value.toString())));
-        if (!changed && Files.isRegularFile(state)) return migrated;
+        for (Path path : activeFolders) Files.createDirectories(service.checked(path));
+        boolean cleaned = removeUnlinkedEmptyFolders(activeFolders);
+        if (!changed && Files.isRegularFile(state)) return migrated || cleaned;
         Path temporary=Files.createTempFile(state.getParent(),"course-links-",".tmp");
         try {
             try(OutputStream out=Files.newOutputStream(temporary)){next.store(out,"Course folder locations");}
             Files.move(temporary,state,StandardCopyOption.REPLACE_EXISTING);
             previous=next;
         } finally {Files.deleteIfExists(temporary);}
-        return changed||migrated;
+        return changed || migrated || cleaned;
     }
+    private boolean removeUnlinkedEmptyFolders(Set<Path> activeFolders) throws IOException {
+        boolean cleaned = false;
+        try (var semesters = Files.newDirectoryStream(service.getRoot())) {
+            for (Path semester : semesters) {
+                if (!Files.isDirectory(semester, LinkOption.NOFOLLOW_LINKS)) continue;
+                service.checked(semester);
+                try (var courses = Files.newDirectoryStream(semester)) {
+                    for (Path course : courses) {
+                        if (!activeFolders.contains(course) && Files.isDirectory(course, LinkOption.NOFOLLOW_LINKS)) {
+                            cleaned |= EmptyFolderCleanup.removeIfEmpty(service.checked(course));
+                        }
+                    }
+                }
+                cleaned |= EmptyFolderCleanup.removeIfEmpty(semester);
+            }
+        } catch (DirectoryIteratorException ex) {
+            throw ex.getCause();
+        }
+        return cleaned;
+    }
+
     private static String groupId(String id) {
         return id.startsWith("tt:")&&id.lastIndexOf(':')>3?id.substring(3,id.lastIndexOf(':')):id;
     }
@@ -87,7 +111,9 @@ public final class CourseFolderSync {
             try(var children=Files.list(from)) {
                 for(Path child:children.toList())merge(child,to.resolve(child.getFileName()),copy,deduplicate);
             }
-            if(!copy)Files.delete(from);
+            if (!copy && !EmptyFolderCleanup.removeIfEmpty(from)) {
+                throw new DirectoryNotEmptyException(from.toString());
+            }
         } else {
             Files.createDirectories(to.getParent());
             if (deduplicate && Files.exists(to) && alreadyCopied(from, to)) return;

@@ -113,6 +113,9 @@ public final class CalendarIntegrationTest {
         test("rename-and-building-change-move-course-folder",()->{
             Fixture f=new Fixture();Event a=course("a","Math",building);f.model.putEvent(a);f.sync();
             Path oldFolder=f.folder(a);f.write(oldFolder.resolve("f.txt"),"f");
+            if (Files.getFileStore(oldFolder).supportsFileAttributeView("dos")) {
+                Files.setAttribute(oldFolder, "dos:readonly", true);
+            }
             Event renamed=course("a","New Math",otherBuilding);f.model.putEvent(renamed);f.sync();
             ok(Files.readString(f.folder(renamed).resolve("f.txt")).equals("f"),"renamed data missing");
             ok(!Files.exists(oldFolder),"old course directory left");
@@ -122,6 +125,52 @@ public final class CalendarIntegrationTest {
             f.model.putEvent(a);f.model.putEvent(b);f.sync();f.write(f.folder(a).resolve("x.txt"),"x");
             Event moved=course("b","Shared",otherBuilding);f.model.putEvent(moved);f.sync();
             ok(Files.exists(f.folder(a).resolve("x.txt"))&&Files.exists(f.folder(moved).resolve("x.txt")),"shared files lost");
+        });
+        test("retired-empty-course-and-semester-folders-are-removed", () -> {
+            Fixture f = new Fixture();
+            Event first = course("a", "Shared", building), second = course("b", "Shared", otherBuilding);
+            f.model.putEvent(first);
+            f.model.putEvent(second);
+            f.sync();
+            Path courseFolder = f.folder(first), semesterFolder = courseFolder.getParent();
+            f.model.removeEvent(first.id());
+            f.sync();
+            ok(Files.isDirectory(courseFolder), "another class still uses the course folder");
+            if (Files.getFileStore(semesterFolder).supportsFileAttributeView("dos")) {
+                Files.setAttribute(semesterFolder, "dos:readonly", true);
+            }
+            f.model.removeEvent(second.id());
+            f.sync();
+            ok(Files.notExists(courseFolder) && Files.notExists(semesterFolder), "empty folders left behind");
+        });
+        test("retired-empty-course-does-not-remove-semester-with-nonempty-folder", () -> {
+            Fixture f = new Fixture();
+            Event first = course("a", "Math", building);
+            f.model.putEvent(first);
+            f.sync();
+            Path courseFolder = f.folder(first);
+            Path manual = Files.createDirectories(courseFolder.resolveSibling("Manual").resolve("Keep"));
+            f.model.removeEvent(first.id());
+            f.sync();
+            ok(Files.notExists(courseFolder) && Files.isDirectory(manual), "manual folder lost or empty course left behind");
+        });
+        test("save-cleans-unindexed-empty-folders-without-course-changes", () -> {
+            Fixture f = new Fixture();
+            Event active = course("a", "Active", building);
+            f.model.putEvent(active);
+            f.sync();
+            Path materials = f.files.getRoot();
+            Path old = Files.createDirectories(materials.resolve("Old term/Old course"));
+            Path other = Files.createDirectory(f.folder(active).resolveSibling("Unindexed"));
+            Path emptyTerm = Files.createDirectory(materials.resolve("Empty term"));
+            Path notes = materials.resolve("Keep term/Unlisted course/notes.txt");
+            f.write(notes, "keep");
+            f.model.setDayNote(MONDAY, "save without changing the timetable");
+            f.sync();
+            ok(Files.notExists(old.getParent()) && Files.notExists(other) && Files.notExists(emptyTerm),
+                    "unindexed empty folders left behind");
+            ok(Files.isDirectory(f.folder(active)) && Files.readString(notes).equals("keep"),
+                    "active or nonempty course folder removed");
         });
         test("course-deletion-retains-materials",()->{
             Fixture f=new Fixture();Event a=course("a","Keep",building);f.model.putEvent(a);f.sync();Path saved=f.folder(a).resolve("x.txt");f.write(saved,"x");
