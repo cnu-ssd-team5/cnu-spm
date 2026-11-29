@@ -23,6 +23,7 @@ public final class TimeToolsPanel extends JPanel implements AutoCloseable {
     private final JPanel timerPanel = Theme.card(new GridBagLayout());
     private final JButton start, pause, reset;
     private final javax.swing.Timer ticker;
+    private final NoticeBubble bubble = new NoticeBubble(this);
     private LocalDate mainDate = PlannerTime.today();
     private ClockToolWindow window;
     private boolean active;
@@ -137,6 +138,7 @@ public final class TimeToolsPanel extends JPanel implements AutoCloseable {
     void showNotice(String text) {
         clock.setToolTipText(text);
         clock.getAccessibleContext().setAccessibleDescription(text);
+        if (!closed) bubble.show(text); // 마우스를 올리지 않아도 보이도록 시계 아래에 잠시 띄웁니다.
     }
 
     void tick() {
@@ -162,6 +164,7 @@ public final class TimeToolsPanel extends JPanel implements AutoCloseable {
         closed = true;
         ticker.stop();
         countdown.reset();
+        bubble.dismiss();
         if (window != null) window.dispose();
     }
 }

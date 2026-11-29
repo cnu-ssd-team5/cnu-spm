@@ -89,6 +89,7 @@ public final class MainFrame extends JFrame {
     private boolean unsaved;
     private final NotificationCenter notifications;
     private DeadlineReminderService reminders;
+    private String lastReminderError = "";
     private final javax.swing.Timer reminderTimer;
     private final TimeToolsPanel timeTools;
     private boolean workspaceExpanded;
@@ -412,7 +413,10 @@ public final class MainFrame extends JFrame {
             if(due.size()>3)summary+=" 외 "+(due.size()-3)+"개";
             notifications.show("마감 임박 "+due.size()+"개",summary);
         }
-        if(!reminders.lastError().isEmpty())showNotification(reminders.lastError());
+        // 1분마다 확인하므로 같은 오류 문구는 처음 한 번만 말풍선으로 알립니다.
+        String error=reminders.lastError();
+        if(!error.isEmpty()&&!error.equals(lastReminderError))showNotification(error);
+        lastReminderError=error;
     }
 
     private void showNotification(String text) { timeTools.showNotice(text); }
