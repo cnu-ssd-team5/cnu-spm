@@ -61,10 +61,17 @@ public final class PlannerStore {
                 throw new IOException("개인 일정 파일 형식이 올바르지 않습니다.");
             }
             String version = root.getAttribute("version");
-            if (!version.isEmpty() && !"1".equals(version) && !"2".equals(version) && !"3".equals(version)) {
+            if (!version.isEmpty() && !Set.of("1","2","3","4","5").contains(version)) {
                 throw new IOException("지원하지 않는 개인 일정 파일 버전입니다: " + version);
             }
             PlannerModel model = new PlannerModel();
+            Set<String> semesterIds = new HashSet<>();
+            for (Element element : entries(root, "semesters", "semester")) {
+                String id = requiredAttribute(element, "id");
+                if (!semesterIds.add(id)) throw new IOException("중복된 학기 ID가 있습니다: " + id);
+                model.putSemester(new Semester(id, requiredAttribute(element, "name"),
+                        LocalDate.parse(requiredAttribute(element, "start")), LocalDate.parse(requiredAttribute(element, "end"))));
+            }
             Set<String> eventIds = new HashSet<>();
             for (Element element : entries(root, "events", "event")) {
                 String id = requiredAttribute(element, "id");
@@ -74,6 +81,14 @@ public final class PlannerStore {
                 String weekday = element.getAttribute("weekday");
                 String date = element.getAttribute("date");
                 String category = element.getAttribute("category");
+                String semesterId = element.getAttribute("semester");
+                Semester semester = semesterId.isEmpty() ? null : model.semester(semesterId);
+                if (!semesterId.isEmpty() && semester == null) {
+                    if (Set.of("4","5").contains(version)) throw new IOException("일정의 학기를 찾을 수 없습니다: " + semesterId);
+                    semester = Semester.legacy(semesterId);
+                    model.putSemester(semester);
+                }
+                if (!Set.of("4","5").contains(version) && !"CLASS".equals(category)) semester = null;
                 PlannerModel.Event event = new PlannerModel.Event(id,
                         requiredAttribute(element, "title"),
                         requiredAttribute(element, "buildingId"),
@@ -85,9 +100,16 @@ public final class PlannerStore {
                         date.isEmpty() ? null : LocalDate.parse(date),
                         childText(element, "note"),
                         element.getAttribute("customCategory"),
-                        element.getAttribute("customPlace"));
+                        element.getAttribute("customPlace"), semester);
                 model.putEvent(event);
             }
+            java.util.Map<String,String> courseLinks=new java.util.LinkedHashMap<>();
+            for(Element element:entries(root,"course-links","link")){
+                String eventId=requiredAttribute(element,"eventId");
+                if(courseLinks.putIfAbsent(eventId,requiredAttribute(element,"courseId"))!=null)
+                    throw new IOException("중복된 통합 수업 연결입니다: "+eventId);
+            }
+            model.restoreCourseLinks(courseLinks);
             for (Element element : entries(root, "favorites", "building")) {
                 String id = requiredAttribute(element, "id");
                 if (!model.isFavorite(id)) {
@@ -172,11 +194,19 @@ public final class PlannerStore {
             throw new IOException("일정 저장 형식을 준비할 수 없습니다.", exception);
         }
         Element root = document.createElement("campus-planner");
-        root.setAttribute("version", "3");
+        root.setAttribute("version", "5");
         if (!name.isBlank()) root.setAttribute("name", name);
         document.appendChild(root);
         // Capture schedules and their exceptions from the same consistent model state.
         synchronized (model) {
+            Element semesters = append(document, root, "semesters");
+            for (Semester semester : model.semesters()) {
+                Element element = append(document, semesters, "semester");
+                element.setAttribute("id", semester.id());
+                element.setAttribute("name", semester.name());
+                element.setAttribute("start", semester.start().toString());
+                element.setAttribute("end", semester.end().toString());
+            }
             Element events = append(document, root, "events");
             for (PlannerModel.Event event : model.events()) {
                 Element element = append(document, events, "event");
@@ -186,6 +216,7 @@ public final class PlannerStore {
                 element.setAttribute("start", event.start().toString());
                 element.setAttribute("end", event.end().toString());
                 element.setAttribute("category", event.category().name());
+                if (event.semester() != null) element.setAttribute("semester", event.semester().id());
                 if (!event.customCategory().isEmpty()) element.setAttribute("customCategory", event.customCategory());
                 if (!event.customPlace().isEmpty()) element.setAttribute("customPlace", event.customPlace());
                 if (event.recurring()) {
@@ -195,6 +226,10 @@ public final class PlannerStore {
                 }
                 append(document, element, "note").setTextContent(event.note());
             }
+            Element courseLinks=append(document,root,"course-links");
+            model.courseLinks().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey()).forEach(entry->{
+                Element link=append(document,courseLinks,"link");link.setAttribute("eventId",entry.getKey());link.setAttribute("courseId",entry.getValue());
+            });
             Element favorites = append(document, root, "favorites");
             model.favorites().stream().sorted().forEach(id ->
                     append(document, favorites, "building").setAttribute("id", id));

@@ -144,7 +144,7 @@ public final class MainFrame extends JFrame {
         map.connectFolders(folders);
         map.setRouteMenu(this::routeMenu);
         map.setPinCreator(this::addPin);
-        timetable=new TimetablePanel(data,model,this::saveChanged);
+        timetable=new TimetablePanel(data,model,this::saveChanged,date -> { changeDate(date); return selectedDate.equals(date); },this::selectTimetableDate);
         calendar=new CalendarPanel(model,this::changeDate,this::openPlanner);
         JPanel timetableView = Theme.transparent(new BorderLayout());
         timetableView.add(weekNavigation, BorderLayout.NORTH);
@@ -672,6 +672,14 @@ public final class MainFrame extends JFrame {
     void selectWeekDate(LocalDate date) {
         if (!PLANNER_VIEW.equals(activeView)) changeDate(date);
         else if (!date.equals(plannerDate) || !date.equals(selectedDate)) showView(PLANNER_VIEW, date);
+    }
+
+    private boolean selectTimetableDate(LocalDate date) {
+        if(!selectedDate.equals(date))changeDate(date);
+        if(!selectedDate.equals(date))return false;
+        plannerDate=date;
+        dailyPlanner.refresh(date,forecast.get(date));
+        return true;
     }
     private void updateViewButtons() {
         quickMaterials.setEnabled(activeProfile == null);

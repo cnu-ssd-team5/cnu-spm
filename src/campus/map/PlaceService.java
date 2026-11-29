@@ -94,7 +94,7 @@ public final class PlaceService {
 
     private static Event linkToBuilding(Event event, Building building) {
         return new Event(event.id(), event.title(), building.id(), event.start(), event.end(),
-                event.category(), event.weekday(), event.date(), event.note(), event.customCategory(), "");
+                event.category(), event.weekday(), event.date(), event.note(), event.customCategory(), "", event.semester());
     }
 
     private static Map<String, List<Building>> indexPlacesByName(CampusMap map) {

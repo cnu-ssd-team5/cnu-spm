@@ -10,7 +10,7 @@ public final class EmptyFolderCleanup {
     private EmptyFolderCleanup() { }
     public static boolean remove(FolderService service, Path building) throws IOException {
         Path root=service.checked(building);
-        if(!service.getRoot().equals(root.getParent()))throw new IOException("건물 폴더만 정리할 수 있습니다: "+root);
+        if(!service.getRoot().equals(root.getParent()))throw new IOException("자료 분류 폴더만 정리할 수 있습니다: "+root);
         if(!Files.exists(root,LinkOption.NOFOLLOW_LINKS))return true;
         List<Path> entries;
         try(var paths=Files.walk(root)) { entries=paths.toList(); }

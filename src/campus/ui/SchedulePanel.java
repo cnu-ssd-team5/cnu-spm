@@ -215,7 +215,7 @@ final class SchedulePanel {
             Event event = entry.getValue();
             boolean expanded = id.equals(expandedCourse);
             JButton course = Theme.actionRow(event.title(), "folder", () -> toggleCourse(event));
-            course.setEnabled(frame != null && frame.hasCourseMaterials() && data.building(event.buildingId()) != null);
+            course.setEnabled(frame != null && frame.hasCourseMaterials());
             course.putClientProperty("html.disable", true);
             course.setToolTipText(expanded ? "자료함 접기" : "자료함 펼치기");
             course.getAccessibleContext().setAccessibleDescription(course.getToolTipText());

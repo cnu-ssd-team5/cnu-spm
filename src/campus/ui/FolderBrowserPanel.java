@@ -116,7 +116,7 @@ public final class FolderBrowserPanel extends JPanel {
     public void startAt(Path folder) throws java.io.IOException {
         Path target=service.checked(folder);
         if(!target.startsWith(building)||!Files.isDirectory(target))
-            throw new java.io.IOException("이 건물에 속하는 폴더를 선택해 주세요.");
+            throw new java.io.IOException("현재 자료함 안의 폴더를 선택해 주세요.");
         current=target;
         back.clear();
         forward.clear();

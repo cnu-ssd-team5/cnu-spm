@@ -263,6 +263,55 @@ public final class Theme {
                 BorderFactory.createLineBorder(LINE), new EmptyBorder(8, 8, 8, 8)));
     }
 
+    /** 콤보 상자와 부가 버튼을 앱의 입력 필드 한 개로 묶는다. */
+    public static JPanel choiceField(JComboBox<?> choice, String icon, JButton accessory) {
+        comboBox(choice);
+        choice.setBorder(new EmptyBorder(0,0,0,0));
+        choice.setFont(font(13,Font.PLAIN));choice.setForeground(INK);
+        choice.setRenderer(new DefaultListCellRenderer(){
+            @Override public Component getListCellRendererComponent(JList<?> list,Object value,int index,boolean selected,boolean focus){
+                super.getListCellRendererComponent(list,value,index,selected,focus);
+                putClientProperty("html.disable",true);
+                setBorder(index<0?new EmptyBorder(0,0,0,0):new EmptyBorder(4,8,4,8));
+                return this;
+            }
+        });
+        if(choice.isEditable()&&choice.getEditor().getEditorComponent() instanceof JComponent editor){
+            editor.setOpaque(false);editor.setBorder(new EmptyBorder(0,0,0,0));editor.setFont(choice.getFont());
+        }
+        JPanel field=new JPanel(new BorderLayout(8,0)){
+            @Override protected void paintComponent(Graphics graphics){
+                Graphics2D g=(Graphics2D)graphics.create();
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
+                g.setColor(isEnabled()?Color.WHITE:new Color(246,248,251));g.fillRoundRect(0,0,getWidth(),getHeight(),8,8);
+                Component focus=KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+                boolean active=choice.isPopupVisible()||focus!=null&&SwingUtilities.isDescendingFrom(focus,this);
+                g.setColor(active?BLUE:LINE);g.drawRoundRect(0,0,getWidth()-1,getHeight()-1,8,8);g.dispose();
+            }
+        };
+        field.setOpaque(false);field.setBorder(new EmptyBorder(4,8,4,4));
+        if(icon!=null){JLabel symbol=new JLabel(UiIcons.of(icon,16));symbol.setForeground(MUTED);field.add(symbol,BorderLayout.WEST);}
+        field.add(choice,BorderLayout.CENTER);
+        if(accessory!=null){
+            JPanel action=transparent(new BorderLayout());
+            action.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0,1,0,0,LINE),new EmptyBorder(0,4,0,0)));
+            action.add(accessory);field.add(action,BorderLayout.EAST);
+        }
+        java.awt.event.FocusAdapter focus=new java.awt.event.FocusAdapter(){
+            @Override public void focusGained(java.awt.event.FocusEvent e){field.repaint();}
+            @Override public void focusLost(java.awt.event.FocusEvent e){field.repaint();}
+        };
+        choice.addFocusListener(focus);choice.getEditor().getEditorComponent().addFocusListener(focus);
+        if(accessory!=null)accessory.addFocusListener(focus);
+        choice.addPopupMenuListener(new javax.swing.event.PopupMenuListener(){
+            @Override public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent e){field.repaint();}
+            @Override public void popupMenuWillBecomeInvisible(javax.swing.event.PopupMenuEvent e){field.repaint();}
+            @Override public void popupMenuCanceled(javax.swing.event.PopupMenuEvent e){field.repaint();}
+        });
+        Dimension preferred=field.getPreferredSize();field.setPreferredSize(new Dimension(preferred.width,36));
+        return field;
+    }
+
     public static String html(String text) {
         return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }

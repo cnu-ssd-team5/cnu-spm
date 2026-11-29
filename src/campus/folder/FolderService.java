@@ -6,7 +6,7 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.stream.Collectors;
 
-/** 화면과 독립적인 건물/강의 자료 저장 서비스. */
+/** 화면과 독립적인 학기/과목 자료 저장 서비스. */
 public final class FolderService {
     private final Path root;
 

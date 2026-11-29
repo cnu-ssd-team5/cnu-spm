@@ -3,7 +3,7 @@ import campus.folder.FolderService;
 import java.awt.Window;
 import java.nio.file.*;
 import javax.swing.JOptionPane;
-/** 지도와 미니 자료함을 연결하고 건물별 실행 취소 기록을 유지한다. */
+/** 지도 수업과 학기별 자료함을 연결하고 탐색 범위별 실행 취소 기록을 유지한다. */
 public final class BuildingFolderController {
     private final FolderService service;
     private MiniFolderPopup preview;
@@ -24,8 +24,8 @@ public final class BuildingFolderController {
         cleanupTimers.values().forEach(javax.swing.Timer::stop);cleanupTimers.clear();
     }
     public boolean isWorking() { return moving || preview!=null && preview.isWorking() || inline!=null && inline.isWorking(); }
-    public Path initial(Path building) { return catalog.initial(building); }
-    public String displayName(Path building) { return catalog.displayName(building.getFileName().toString()); }
+    public Path initial(Path building) { return building.equals(service.getRoot())?building:catalog.initial(building); }
+    public String displayName(Path building) { return building.equals(service.getRoot())?"학기별 자료":catalog.displayName(building.getFileName().toString()); }
     private final java.util.Map<Path,campus.folder.FileOperations> operations=new java.util.HashMap<>();
     public campus.folder.FileOperations operationsFor(Path building)throws java.io.IOException {
         Path key=service.checked(building);
@@ -58,10 +58,10 @@ public final class BuildingFolderController {
     }
     public Path latest(String buildingName) {
         try {
-            Path building=service.getRoot().resolve(buildingName);
-            if(!Files.isDirectory(building))return null;
-            java.util.List<Path> recent=new campus.folder.RecentFiles(service,building).list();
-            return recent.isEmpty()?null:recent.get(0);
+            var courses=catalog.coursesInBuilding(buildingName).stream().map(service.getRoot()::resolve).toList();
+            if(courses.isEmpty())return null;
+            return new campus.folder.RecentFiles(service,service.getRoot()).list().stream()
+                    .filter(file->courses.stream().anyMatch(file::startsWith)).findFirst().orElse(null);
         }
         catch(Exception e) {
             return null;
@@ -72,7 +72,8 @@ public final class BuildingFolderController {
             Path path=latest(buildingName);
             if(path==null)return;
             java.awt.Desktop.getDesktop().open(path.toFile());
-            new campus.folder.RecentFiles(service,service.getRoot().resolve(buildingName)).record(path);
+            Path semester=service.getRoot().resolve(service.getRoot().relativize(path).getName(0));
+            new campus.folder.RecentFiles(service,semester).record(path);
         }
         catch(Exception e) {
             JOptionPane.showMessageDialog(owner,e.getMessage());
@@ -82,10 +83,11 @@ public final class BuildingFolderController {
         if(isWorking())return;
         try {
             Path building=catalog.prepare(service,buildingName);
-            java.util.List<String> courses=catalog.names(buildingName);
+            java.util.List<String> courses=catalog.coursesInBuilding(buildingName);
             String selected=courses.isEmpty()?null:courses.size()==1?courses.get(0):(String)JOptionPane.showInputDialog(owner,"강의 선택",catalog.displayName(buildingName),JOptionPane.PLAIN_MESSAGE,null,courses.toArray(),courses.get(0));
             if(!courses.isEmpty()&&selected==null)return;
-            Path target=selected==null?building:building.resolve(selected);
+            Path target=selected==null?building.resolve("학기 미지정"):building.resolve(selected);
+            Files.createDirectories(service.checked(target));
             receiveFilesInFolder(owner,target,files,updated);
         } catch(Exception e) { JOptionPane.showMessageDialog(owner,e.getMessage()); }
     }
@@ -113,6 +115,7 @@ public final class BuildingFolderController {
     }
     /** 목록 조회나 OneDrive 등의 일시 점유가 끝난 뒤에도 빈 폴더를 정리할 수 있도록 재시도한다. */
     public void previewClosed(Path building) {
+        if(building.equals(service.getRoot()))return;
         cancelCleanup(building);
         cleanup(building,0);
     }
@@ -178,13 +181,13 @@ public final class BuildingFolderController {
         if(isWorking())return;
         try {
             Path target=service.checked(folder);
-            if(target.equals(service.getRoot())||!Files.isDirectory(target))
+            if(!Files.isDirectory(target))
                 throw new java.io.IOException("폴더를 찾을 수 없습니다. 다시 검색해 주세요.");
             if(preview!=null&&preview.isDisplayable()) {
                 if(preview.isWorking())return;
                 preview.dispose();
             }
-            Path building=service.getRoot().resolve(service.getRoot().relativize(target).getName(0));
+            Path building=target.equals(service.getRoot())?target:service.getRoot().resolve(service.getRoot().relativize(target).getName(0));
             cancelCleanup(building);previewBuilding=building;
             Files.createDirectories(target);
             preview=new MiniFolderPopup(javax.swing.SwingUtilities.getWindowAncestor(anchor),this,service,building,updated);

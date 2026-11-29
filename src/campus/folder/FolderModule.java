@@ -22,7 +22,7 @@ public final class FolderModule implements AutoCloseable {
     private final CourseCatalog catalog;
     private final PlannerModel model;
     private CourseFolderSync scheduleSync;
-    private final Path buildingsRoot;
+    private final Path materialsRoot;
     private final BuildingFolderController controller;
     private final FileChannel channel;
     private final FileLock lock;
@@ -30,9 +30,12 @@ public final class FolderModule implements AutoCloseable {
     private final List<Runnable> detachments = new ArrayList<>();
     private boolean closed;
     public FolderModule(Path dataDirectory, CampusMap map, PlannerModel model) throws IOException {
+        this(dataDirectory,map,model,null);
+    }
+    private FolderModule(Path dataDirectory,CampusMap map,PlannerModel model,Path legacyData)throws IOException {
         this.map = map;
         this.model=model;
-        buildingsRoot=dataDirectory.resolve("buildings");
+        materialsRoot=dataDirectory.resolve("materials");
         catalog = new CourseCatalog(map, model);
         Files.createDirectories(dataDirectory);
         channel = FileChannel.open(dataDirectory.resolve(".folder.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
@@ -42,41 +45,18 @@ public final class FolderModule implements AutoCloseable {
         if (acquired == null) { channel.close(); throw new IOException("자료함이 이미 사용 중입니다."); }
         lock = acquired;
         try {
-            FolderService service = new FolderService(dataDirectory.resolve("buildings"));
-            catalog.migrate(service);
+            FolderService service = new FolderService(materialsRoot);
+            java.util.Map<String,Path> legacy=new java.util.LinkedHashMap<>();
+            legacy.put("buildings",dataDirectory.resolve("buildings"));
+            if(legacyData!=null)legacy.put("legacy-folder",legacyData.resolve("buildings"));
+            scheduleSync=new CourseFolderSync(service,catalog,model,legacy);
             controller = new BuildingFolderController(service, catalog);
             controller.setFolderChanged(this::refreshRecent);
         } catch (IOException | RuntimeException e) { lock.release(); channel.close(); throw e; }
     }
 
     public static FolderModule openProject(Path project,CampusMap map,PlannerModel model)throws IOException {
-        Path target=project.resolve("data");
-        FolderModule module=new FolderModule(target,map,model);
-        Path legacy=project.resolve("Folder/data");
-        try {
-            if(Files.isDirectory(legacy))try(FileChannel old=FileChannel.open(legacy.resolve(".folder.lock"),StandardOpenOption.CREATE,StandardOpenOption.WRITE)) {
-                FileLock held=old.tryLock();
-                if(held==null)throw new IOException("이전 자료함을 종료한 뒤 다시 실행하세요.");
-                try(held;var entries=Files.list(legacy)) {
-                    List<Path> paths=entries.filter(p->!p.getFileName().toString().equals(".folder.lock")).toList();
-                    for(Path p:paths) {
-                        Path destination=target.resolve(p.getFileName());
-                        if(Files.exists(destination)) {
-                            // 생성자가 준비한 빈 buildings 폴더만 제거할 수 있다.
-                            if(destination.getFileName().toString().equals("buildings")&&Files.isDirectory(destination)) {
-                                try(var children=Files.list(destination)) { if(children.findAny().isPresent())throw new IOException("자료 경로 충돌: "+destination); }
-                            } else throw new IOException("자료 경로 충돌: "+destination);
-                        }
-                    }
-                    for(Path p:paths) {
-                        Path destination=target.resolve(p.getFileName());
-                        if(Files.isDirectory(destination))Files.delete(destination);
-                        Files.move(p,destination);
-                    }
-                }
-            }
-            return module;
-        } catch(IOException|RuntimeException e) { module.close();throw e; }
+        return new FolderModule(project.resolve("data"),map,model,project.resolve("Folder/data"));
     }
 
     private String key(Building building) {
@@ -87,20 +67,13 @@ public final class FolderModule implements AutoCloseable {
 
     public String folderTooltip(Building building) {
         String name=building.name().replace("&","&amp;").replace("<","&lt;").replace(">","&gt;");
-        Path directory=buildingsRoot.resolve(key(building));
-        List<String> names=new ArrayList<>();
-        try {
-            if(Files.isDirectory(directory))try(var entries=Files.list(directory)) {
-                entries.filter(p->Files.isDirectory(p)&&!Files.isSymbolicLink(p)).map(p->p.getFileName().toString()).sorted().forEach(names::add);
-            }
-        } catch(IOException e) { return "<html>"+name+"<br>폴더 목록을 읽을 수 없습니다.</html>"; }
+        List<String> names=catalog.coursesInBuilding(key(building));
         String items=names.isEmpty()?"수업 폴더 없음":names.stream().map(n->n.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;")).collect(java.util.stream.Collectors.joining("<br>"));
         return "<html><b>"+name+"</b><br>"+items+"</html>";
     }
 
     public void syncSchedules()throws IOException {
         if(isBusy())throw new IOException("파일 작업이 끝난 뒤 일정을 저장해 주세요.");
-        if(scheduleSync==null)scheduleSync=new CourseFolderSync(new FolderService(buildingsRoot),catalog,model);
         if(scheduleSync.sync()) { controller.scheduleChanged(); refreshRecent(); }
     }
 
@@ -119,17 +92,15 @@ public final class FolderModule implements AutoCloseable {
 
     public void openCourse(JComponent anchor,PlannerModel.Event event) {
         if(isBusy()||closed)return;
-        Building building=map.building(event.buildingId());
-        if(building==null)return;
         try {
-            Path path=catalog.prepareCourse(new FolderService(buildingsRoot),event);
+            Path path=catalog.prepareCourse(new FolderService(materialsRoot),event);
             controller.showFolderPreview(anchor,path,this::refreshRecent);
         } catch(IOException ex) { JOptionPane.showMessageDialog(anchor,ex.getMessage(),"과목 자료",JOptionPane.ERROR_MESSAGE); }
     }
 
     public Path courseDirectory(PlannerModel.Event event) throws IOException {
-        if(closed||map.building(event.buildingId())==null)throw new IOException("과목 장소를 찾을 수 없습니다.");
-        return catalog.prepareCourse(new FolderService(buildingsRoot),event);
+        if(closed)throw new IOException("닫힌 자료함입니다.");
+        return catalog.prepareCourse(new FolderService(materialsRoot),event);
     }
     public void openCourseDirectory(Component owner,PlannerModel.Event event) {
         if(isBusy()||closed)return;
@@ -140,13 +111,18 @@ public final class FolderModule implements AutoCloseable {
     public void moveIntoCourse(JComponent owner,PlannerModel.Event event,List<File> files) {
         if(isBusy()||closed)return;
         try {
-            Path target=catalog.prepareCourse(new FolderService(buildingsRoot),event);
+            Path target=catalog.prepareCourse(new FolderService(materialsRoot),event);
             controller.receiveFilesInFolder(SwingUtilities.getWindowAncestor(owner),target,List.copyOf(files),this::refreshRecent);
         } catch(IOException ex) { JOptionPane.showMessageDialog(owner,ex.getMessage(),"자료 이동",JOptionPane.ERROR_MESSAGE); }
     }
 
     public void moveInto(JComponent owner, Building building, List<File> files) {
         controller.receiveFiles(SwingUtilities.getWindowAncestor(owner), key(building), List.copyOf(files), this::refreshRecent);
+    }
+
+    public void openMaterialsRoot(JComponent owner){
+        if(isBusy()||closed)return;
+        controller.showFolderPreview(owner,materialsRoot,this::refreshRecent);
     }
 
     public JButton searchButton() {

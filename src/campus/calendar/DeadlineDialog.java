@@ -1,10 +1,10 @@
 package campus.calendar;
 import campus.ui.Theme;
+import campus.ui.DatePicker;
 
 
 import java.awt.*;
 import java.time.LocalDate;
-import java.time.format.DateTimeParseException;
 import java.util.UUID;
 import javax.swing.*;
 import campus.model.PlannerModel.Deadline;
@@ -13,7 +13,7 @@ import campus.model.PlannerModel.TaskPriority;
 public final class DeadlineDialog extends JDialog {
     public record Result(Deadline deadline, boolean deleted) { }
     private final JTextField title = new JTextField();
-    private final JTextField dueDate = new JTextField();
+    private final DatePicker dueDate;
     private final JTextArea note = new JTextArea(5, 24);
     private final JComboBox<TaskPriority> priority = new JComboBox<>(TaskPriority.values());
     private final JLabel error = Theme.label(" ", 12, Theme.WARNING);
@@ -33,6 +33,7 @@ public final class DeadlineDialog extends JDialog {
         this.original = original;
         this.linked = linked;
         plannerDate = original == null ? selectedDate : original.plannerDate();
+        dueDate=new DatePicker(original==null?plannerDate:original.date());dueDate.setName("deadline-date");
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         JPanel content = new JPanel(new BorderLayout(0, 16));
         content.setBackground(Color.WHITE);
@@ -43,7 +44,7 @@ public final class DeadlineDialog extends JDialog {
         c.gridx = 0;
         c.weightx = 1;
         c.fill = GridBagConstraints.HORIZONTAL;
-        c.insets = new Insets(0, 0, 7, 0);
+        c.insets = new Insets(0, 0, 8, 0);
         c.gridy = 0;
         fields.add(Theme.label("목표", 12, Theme.MUTED), c);
         c.gridy++;
@@ -61,19 +62,17 @@ public final class DeadlineDialog extends JDialog {
         note.setLineWrap(true);
         note.setWrapStyleWord(true);
         JScrollPane memo = new JScrollPane(note);
-        memo.setPreferredSize(new Dimension(0, 110));
+        memo.setPreferredSize(new Dimension(0, 112));
         fields.add(memo, c);
         c.gridy++;
         if (linked) {
-            fields.add(Theme.label("마감 날짜 (YYYY-MM-DD)", 12, Theme.MUTED), c);
+            fields.add(Theme.label("마감 날짜", 12, Theme.MUTED), c);
             c.gridy++;
             fields.add(dueDate, c);
         }
         content.add(fields, BorderLayout.CENTER);
         Theme.field(title);
-        Theme.field(dueDate);
         Theme.field(note);
-        dueDate.setText((original == null ? plannerDate : original.date()).toString());
         title.getAccessibleContext().setAccessibleName("목표");
         note.getAccessibleContext().setAccessibleName("내용");
         priority.getAccessibleContext().setAccessibleName("우선순위");
@@ -83,9 +82,9 @@ public final class DeadlineDialog extends JDialog {
             note.setText(original.note());
         }
 
-        JPanel bottom = Theme.transparent(new BorderLayout(0, 9));
+        JPanel bottom = Theme.transparent(new BorderLayout(0, 8));
         bottom.add(error, BorderLayout.NORTH);
-        JPanel buttons = Theme.transparent(new FlowLayout(FlowLayout.RIGHT, 7, 0));
+        JPanel buttons = Theme.transparent(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         if (original != null) buttons.add(Theme.deleteButton("삭제", () -> {
             int answer = JOptionPane.showConfirmDialog(this, "이 항목을 삭제할까요?", "항목 삭제",
                     JOptionPane.YES_NO_OPTION);
@@ -109,7 +108,7 @@ public final class DeadlineDialog extends JDialog {
 
     private void save() {
         try {
-            LocalDate chosenDate = linked ? LocalDate.parse(dueDate.getText().strip()) : plannerDate;
+            LocalDate chosenDate = linked ? dueDate.date() : plannerDate;
             if (linked && original == null && chosenDate.isBefore(plannerDate)) {
                 error.setText("마감 날짜는 플래너 날짜 이후로 지정해 주세요.");
                 return;
@@ -120,8 +119,6 @@ public final class DeadlineDialog extends JDialog {
                     (TaskPriority) priority.getSelectedItem(), plannerDate, linked);
             result = new Result(deadline, false);
             dispose();
-        } catch (DateTimeParseException ex) {
-            error.setText("날짜는 2026-11-16 형식으로 입력해 주세요.");
         } catch (IllegalArgumentException ex) {
             error.setText("목표와 날짜를 확인해 주세요.");
         }

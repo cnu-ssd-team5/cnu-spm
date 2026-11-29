@@ -61,6 +61,15 @@ final class UiIcons {
                     }
                     case "share" -> {g.drawOval(16,2,5,5);g.drawOval(2,9,5,5);g.drawOval(16,17,5,5);g.drawLine(7,11,16,5);g.drawLine(7,13,16,19);}
                     case "import" -> {g.drawLine(12,2,12,15);g.drawLine(7,10,12,15);g.drawLine(12,15,17,10);g.drawLine(3,16,3,21);g.drawLine(3,21,21,21);g.drawLine(21,21,21,16);}
+                    case "settings" -> {
+                        Path2D gear=new Path2D.Double();
+                        for(int i=0;i<32;i++) {
+                            double angle=i*Math.PI/16-Math.PI/2, radius=i%4==0||i%4==3?8:10.5;
+                            double px=12+radius*Math.cos(angle),py=12+radius*Math.sin(angle);
+                            if(i==0)gear.moveTo(px,py);else gear.lineTo(px,py);
+                        }
+                        gear.closePath();g.draw(gear);g.drawOval(9,9,6,6);
+                    }
                     case "clock" -> {g.drawOval(2,2,20,20);g.drawLine(12,6,12,12);g.drawLine(12,12,16,15);}
                     case "close" -> {g.drawLine(6,6,18,18);g.drawLine(18,6,6,18);}
                     case "back" -> {g.drawLine(15,5,8,12);g.drawLine(8,12,15,19);}

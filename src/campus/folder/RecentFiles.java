@@ -2,16 +2,16 @@ package campus.folder;
 import java.nio.file.*;
 import java.io.*;
 import java.util.*;
-/** 건물별 최근 열기 기록. 사용자 자료 폴더와 분리해 저장한다. */
+/** 자료 분류별 및 전체 최근 열기 기록. 사용자 자료와 분리해 저장한다. */
 public final class RecentFiles {
     private final FolderService service;
     private final Path building, store;
     public RecentFiles(FolderService service,Path building)throws IOException {
         this.service=service;
         this.building=service.checked(building);
-        Path meta=service.getRoot().getParent().resolve(".folder-recent");
+        Path meta=service.getRoot().getParent().resolve(service.getRoot().getFileName().toString().equals("materials")?".materials-recent":".folder-recent");
         Files.createDirectories(meta);
-        store=meta.resolve(Base64.getUrlEncoder().withoutPadding().encodeToString(building.getFileName().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8))+".properties");
+        store=meta.resolve(this.building.equals(service.getRoot())?"_all.properties":Base64.getUrlEncoder().withoutPadding().encodeToString(building.getFileName().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8))+".properties");
     }
     public List<Path> list()throws IOException {
         Properties data=new Properties();
@@ -49,5 +49,6 @@ public final class RecentFiles {
         finally {
             Files.deleteIfExists(tmp);
         }
+        if(!building.equals(service.getRoot()))new RecentFiles(service,service.getRoot()).record(file);
     }
 }

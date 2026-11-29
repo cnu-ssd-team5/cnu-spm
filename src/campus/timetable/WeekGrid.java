@@ -19,6 +19,7 @@ final class WeekGrid extends JPanel implements Scrollable {
     private CampusMap map;
 
     private final RangeEditor editor;
+    private final java.util.function.Predicate<LocalDate> selectDate;
     private final Map<Rectangle,Event> boxes = new LinkedHashMap<>();
     private int first = 8, last = 24;
     private static final int LEFT = 56, TOP = 8, HEADER_HEIGHT = 38, HOUR = 72, START_SNAP = 30, END_SNAP = 5;
@@ -55,15 +56,29 @@ final class WeekGrid extends JPanel implements Scrollable {
     private Selection selection;
 
     WeekGrid(TimetableService service, CampusMap map, RangeEditor editor, java.util.function.BooleanSupplier save) {
+        this(service,map,editor,save,date->true);
+    }
+
+    WeekGrid(TimetableService service, CampusMap map, RangeEditor editor, java.util.function.BooleanSupplier save,
+             java.util.function.Predicate<LocalDate> selectDate) {
         this.service=service; this.map=map; this.editor=editor;
+        this.selectDate=selectDate;
         this.save = save;
+        dateHeader.setName("timetable-date-header");
+        dateHeader.addMouseListener(new MouseAdapter(){
+            @Override public void mouseClicked(MouseEvent e){
+                if(SwingUtilities.isLeftMouseButton(e)&&e.getX()>=LEFT&&e.getX()<LEFT+7*columnWidth(dateHeader.getWidth()))
+                    selectDate.test(service.dateFor(dayOf((e.getX()-LEFT)/columnWidth(dateHeader.getWidth()))));
+            }
+        });
         setBackground(Color.WHITE); setToolTipText(""); setFocusable(true); setAutoscrolls(true);
         MouseAdapter mouse = new MouseAdapter() {
             @Override public void mouseClicked(MouseEvent e) {
 
                 if (suppressClick) { suppressClick=false; return; }
-                if (SwingUtilities.isLeftMouseButton(e) && e.getClickCount()==2) {
-                    JPopupMenu menu=menuAt(e.getPoint());
+                if(SwingUtilities.isLeftMouseButton(e)&&inGrid(e.getPoint())){
+                    JPopupMenu menu=e.getClickCount()==2?menuAt(e.getPoint()):null;
+                    if(!selectDate.test(service.dateFor(dayAt(e.getPoint()))))return;
                     if(menu!=null)((JMenuItem)menu.getComponent(0)).doClick();
                 }
             }
@@ -92,7 +107,7 @@ final class WeekGrid extends JPanel implements Scrollable {
                 anchor=null; dragDay=null; dragging=false;
                 if (chosen==null) { selection=null; repaint(); return; }
                 selection=chosen; suppressClick=true; repaint();
-                try { editor.open(null,chosen.day(),chosen.start(),chosen.end()); }
+                try { if(selectDate.test(service.dateFor(chosen.day())))editor.open(null,chosen.day(),chosen.start(),chosen.end()); }
                 finally { selection=null; repaint(); }
             }
             private void popup(MouseEvent e) {

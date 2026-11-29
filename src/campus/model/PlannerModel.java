@@ -5,6 +5,8 @@ import campus.calendar.PlannerTime;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.temporal.ChronoUnit;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -43,13 +45,19 @@ public final class PlannerModel {
     public record Event(String id, String title, String buildingId,
                         LocalTime start, LocalTime end, Category category,
                         DayOfWeek weekday, LocalDate date, String note,
-                        String customCategory, String customPlace) {
+                        String customCategory, String customPlace, Semester semester) {
         public static final String CUSTOM_PLACE_ID = "custom-place";
 
         public Event(String id, String title, String buildingId,
                      LocalTime start, LocalTime end, Category category,
                      DayOfWeek weekday, LocalDate date, String note) {
-            this(id, title, buildingId, start, end, category, weekday, date, note, "", "");
+            this(id, title, buildingId, start, end, category, weekday, date, note, "", "", null);
+        }
+
+        public Event(String id, String title, String buildingId, LocalTime start, LocalTime end,
+                     Category category, DayOfWeek weekday, LocalDate date, String note,
+                     String customCategory, String customPlace) {
+            this(id, title, buildingId, start, end, category, weekday, date, note, customCategory, customPlace, null);
         }
 
         public Event {
@@ -67,6 +75,8 @@ public final class PlannerModel {
             if ((weekday == null) == (date == null)) {
                 throw new IllegalArgumentException("반복 요일 또는 일회성 날짜 중 하나를 지정해야 합니다.");
             }
+            if (semester != null && category != Category.CLASS)
+                throw new IllegalArgumentException("학기는 수업에만 지정할 수 있습니다.");
             note = Objects.requireNonNullElse(note, "");
         }
 
@@ -82,7 +92,16 @@ public final class PlannerModel {
             return id.startsWith("tt:") && id.lastIndexOf(':') > 3 ? id.substring(3, id.lastIndexOf(':')) : id;
         }
 
+        public Event withSemester(Semester value) {
+            return new Event(id, title, buildingId, start, end, category, weekday, date, note,
+                    customCategory, customPlace, value);
+        }
+
         boolean occursOn(LocalDate target) {
+            return matchesDate(target) && (!recurring() || semester == null || semester.contains(target));
+        }
+
+        boolean matchesDate(LocalDate target) {
             return recurring() ? weekday == target.getDayOfWeek() : date.equals(target);
         }
     }
@@ -153,6 +172,8 @@ public final class PlannerModel {
             .thenComparing(Event::end).thenComparing(Event::title).thenComparing(Event::id);
 
     private final Map<String, Event> events = new LinkedHashMap<>();
+    private final Map<String, Semester> semesters = new LinkedHashMap<>();
+    private final Map<String, String> courseLinks = new LinkedHashMap<>();
     private final Set<String> favorites = new LinkedHashSet<>();
     private final Set<Cancellation> cancellations = new LinkedHashSet<>();
     private final Map<LocalDate, String> dayNotes = new LinkedHashMap<>();
@@ -163,8 +184,121 @@ public final class PlannerModel {
 
     public PlannerModel() { }
 
+    public synchronized List<Semester> semesters() {
+        return semesters.values().stream().sorted(Comparator.comparing(Semester::start)
+                .thenComparing(Semester::name).thenComparing(Semester::id)).toList();
+    }
+
+    public synchronized Semester semester(String id) { return semesters.get(id); }
+
+    public synchronized Semester semesterFor(LocalDate date) {
+        return semesters().stream().filter(term -> term.contains(date)).findFirst().orElse(null);
+    }
+
+    public synchronized void putSemester(Semester semester) {
+        Objects.requireNonNull(semester, "학기");
+        if (semesters.values().stream().anyMatch(old -> !old.id().equals(semester.id())
+                && old.name().equalsIgnoreCase(semester.name())))
+            throw new IllegalArgumentException("같은 이름의 학기가 있습니다.");
+        semesters.put(semester.id(), semester);
+        events.replaceAll((id, event) -> event.semester() != null && event.semester().id().equals(semester.id())
+                ? event.withSemester(semester) : event);
+    }
+
+    public synchronized long unassignedClasses() {
+        return unassignedClassEvents().size();
+    }
+
+    public synchronized List<Event> unassignedClassEvents() {
+        return events.values().stream().filter(event -> event.recurring() && event.category() == Category.CLASS
+                && event.semester() == null).sorted(Comparator.comparing(Event::title)
+                .thenComparingInt(event -> event.weekday().getValue()%7).thenComparing(EVENT_ORDER)).toList();
+    }
+
+    public synchronized void assignUnassignedClasses(Semester semester) {
+        Semester term = Objects.requireNonNull(semesters.get(semester.id()), "등록된 학기");
+        events.replaceAll((id, event) -> event.recurring() && event.category() == Category.CLASS
+                && event.semester() == null ? event.withSemester(term) : event);
+    }
+
+    /** 수업과 날짜별 예외는 남기고 학기 연결만 해제한다. */
+    public synchronized void removeSemester(String id) {
+        if (semesters.remove(id) == null) return;
+        events.replaceAll((key, event) -> event.semester() != null && event.semester().id().equals(id)
+                ? event.withSemester(null) : event);
+    }
+
     public synchronized List<Event> events() {
         return List.copyOf(events.values());
+    }
+
+    public synchronized Event event(String id) { return events.get(id); }
+
+    /** 기존 요일별 ID는 바꾸지 않고 공통 과목 ID로 묶는다. */
+    public synchronized Course course(String eventId) {
+        Event event=events.get(eventId);
+        if(event==null||!event.recurring()||event.category()!=Category.CLASS)return null;
+        String linked=courseLinks.get(eventId);
+        List<Event> sessions=events.values().stream().filter(e->e.recurring()&&e.category()==Category.CLASS)
+                .filter(e->linked==null ? !courseLinks.containsKey(e.id())&&e.recurringGroup().equals(event.recurringGroup())
+                        : linked.equals(courseLinks.get(e.id())))
+                .sorted(Comparator.comparingInt((Event e)->e.weekday().getValue()%7).thenComparing(EVENT_ORDER)).toList();
+        return new Course(linked==null?"legacy:"+event.recurringGroup():linked,sessions,linked!=null);
+    }
+
+    public synchronized List<Course> courses() {
+        Map<String,Course> result=new LinkedHashMap<>();
+        for(Event event:events.values()){
+            Course course=course(event.id());if(course!=null)result.putIfAbsent(course.id(),course);
+        }
+        return result.values().stream().sorted(Comparator.comparing(Course::title).thenComparing(Course::id)).toList();
+    }
+
+    public synchronized Map<String,String> courseLinks(){return Map.copyOf(courseLinks);}
+
+    private void validateCourse(List<Event> sessions) {
+        if(sessions.isEmpty())throw new IllegalArgumentException("통합할 수업을 선택해 주세요.");
+        Event first=sessions.get(0);
+        if(sessions.stream().anyMatch(e->!e.recurring()||e.category()!=Category.CLASS
+                ||!e.title().equals(first.title())||!Objects.equals(e.semester(),first.semester())))
+            throw new IllegalArgumentException("과목명과 학기가 같은 반복 수업끼리 통합할 수 있습니다.");
+    }
+
+    /** XML 읽기와 편집 완료 시 검증한 연결을 한 번에 적용한다. */
+    public synchronized void restoreCourseLinks(Map<String,String> links) {
+        Map<String,List<Event>> groups=new LinkedHashMap<>();
+        for(var entry:links.entrySet()){
+            Event event=events.get(entry.getKey());
+            if(event==null)throw new IllegalArgumentException("통합 수업의 일정을 찾을 수 없습니다: "+entry.getKey());
+            String id=requiredText(entry.getValue(),"통합 과목 ID");
+            groups.computeIfAbsent(id,key->new ArrayList<>()).add(event);
+        }
+        groups.values().forEach(this::validateCourse);
+        courseLinks.clear();courseLinks.putAll(links);
+    }
+
+    public synchronized Course mergeCourses(java.util.Collection<String> eventIds) {
+        Map<String,Event> selected=new LinkedHashMap<>();
+        for(String id:eventIds){
+            Course course=course(id);
+            if(course==null)throw new IllegalArgumentException("반복 수업만 통합할 수 있습니다.");
+            course.sessions().forEach(event->selected.put(event.id(),event));
+        }
+        List<Event> sessions=new ArrayList<>(selected.values());validateCourse(sessions);
+        if(sessions.size()<2)throw new IllegalArgumentException("수업 시간대를 두 개 이상 선택해 주세요.");
+        String id=sessions.stream().map(e->courseLinks.get(e.id())).filter(Objects::nonNull)
+                .findFirst().orElseGet(()->"course:"+UUID.randomUUID());
+        String note=String.join("\n\n",sessions.stream().map(Event::note).filter(text->!text.isBlank()).distinct().toList());
+        for(Event event:sessions){
+            events.put(event.id(),new Event(event.id(),event.title(),event.buildingId(),event.start(),event.end(),event.category(),
+                    event.weekday(),null,note,event.customCategory(),event.customPlace(),event.semester()));
+            courseLinks.put(event.id(),id);
+        }
+        return course(sessions.get(0).id());
+    }
+
+    public synchronized void unlinkCourse(String eventId) {
+        String id=courseLinks.get(eventId);if(id!=null)courseLinks.values().removeIf(id::equals);
     }
 
     public synchronized List<Occurrence> occurrences(LocalDate date) {
@@ -181,15 +315,22 @@ public final class PlannerModel {
 
     public synchronized void putEvent(Event event) {
         Objects.requireNonNull(event, "일정");
+        if (event.semester() != null) {
+            Semester term = semesters.get(event.semester().id());
+            if (term == null) { putSemester(event.semester()); term = event.semester(); }
+            event = event.withSemester(term);
+        }
         events.put(event.id(), event);
-        // Retain exceptions when editing time or notes, and discard obsolete dates.
-        cancellations.removeIf(value -> value.eventId().equals(event.id())
-                && !event.occursOn(value.date()));
+        if(!event.recurring()||event.category()!=Category.CLASS)courseLinks.remove(event.id());
+        // 학기 기간을 줄였다 다시 늘려도 예외를 복원할 수 있게 요일/날짜가 바뀐 경우만 제거한다.
+        Event stored = event;
+        cancellations.removeIf(value -> value.eventId().equals(stored.id()) && !stored.matchesDate(value.date()));
     }
 
     public synchronized void removeEvent(String id) {
         String eventId = requiredText(id, "일정 ID");
         events.remove(eventId);
+        courseLinks.remove(eventId);
         cancellations.removeIf(value -> value.eventId().equals(eventId));
     }
 
@@ -296,7 +437,20 @@ public final class PlannerModel {
         if (!existing.recurring()) {
             return activeOn(candidate, existing.date()) && activeOn(existing, existing.date());
         }
-        return candidate.weekday() == existing.weekday();
+        if (candidate.weekday() != existing.weekday()) return false;
+        Semester a = candidate.semester(), b = existing.semester();
+        if (a == null && b == null) return true;
+        LocalDate start = a == null ? b.start() : b == null ? a.start()
+                : a.start().isAfter(b.start()) ? a.start() : b.start();
+        LocalDate end = a == null ? b.end() : b == null ? a.end()
+                : a.end().isBefore(b.end()) ? a.end() : b.end();
+        if (end.isBefore(start)) return false;
+        long offset = Math.floorMod(candidate.weekday().getValue() - start.getDayOfWeek().getValue(), 7);
+        if (ChronoUnit.DAYS.between(start, end) < offset) return false;
+        for (LocalDate date = start.plusDays(offset); ; date = date.plusWeeks(1)) {
+            if (activeOn(candidate, date) && activeOn(existing, date)) return true;
+            if (ChronoUnit.DAYS.between(date, end) < 7) return false;
+        }
     }
 
     public synchronized List<Deadline> deadlines() {
@@ -348,6 +502,8 @@ public final class PlannerModel {
         Set<String> sharedFavorites;
         Set<Cancellation> sharedCancellations;
         Map<LocalDate, String> sharedNotes;
+        List<Semester> sharedSemesters;
+        Map<String,String> sharedCourseLinks;
         // Copy before locking this model so two simultaneous reciprocal imports cannot deadlock.
         synchronized (incoming) {
             sharedEvents = incoming.events();
@@ -357,8 +513,14 @@ public final class PlannerModel {
             sharedFavorites = incoming.favorites();
             sharedCancellations = incoming.cancellations();
             sharedNotes = incoming.dayNotes();
+            sharedSemesters = incoming.semesters();
+            sharedCourseLinks = incoming.courseLinks();
         }
         synchronized (this) {
+            Map<String, Semester> importedTerms = new LinkedHashMap<>();
+            for (Semester term : sharedSemesters) importedTerms.put(term.id(), importSemester(term));
+            sharedEvents = sharedEvents.stream().map(event -> event.semester() == null ? event
+                    : event.withSemester(importedTerms.get(event.semester().id()))).toList();
             Map<String, String> placeIds = new LinkedHashMap<>();
             for (Pin pin : sharedPins) {
                 Pin matching = pins.values().stream().filter(existing -> existing.name().equals(pin.name())
@@ -393,12 +555,21 @@ public final class PlannerModel {
                 String id = deadlines.containsKey(deadline.id()) ? UUID.randomUUID().toString() : deadline.id();
                 deadlines.put(id, copyDeadline(deadline, id));
             }
+            Map<String,List<String>> importedCourses=new LinkedHashMap<>();
+            sharedCourseLinks.forEach((eventId,courseId)->importedCourses.computeIfAbsent(courseId,key->new ArrayList<>()).add(eventIds.get(eventId)));
+            for(List<String> members:importedCourses.values()){
+                if(members.size()>1)mergeCourses(members);
+                else if(!members.isEmpty()&&course(members.get(0))!=null){
+                    String eventId=members.get(0);
+                    courseLinks.putIfAbsent(eventId,"course:"+UUID.randomUUID());
+                }
+            }
             sharedNames.forEach((id,name)->buildingNames.putIfAbsent(placeIds.getOrDefault(id,id),name));
             sharedFavorites.forEach(id -> favorites.add(placeIds.getOrDefault(id, id)));
             for (Cancellation cancellation : sharedCancellations) {
                 String id = eventIds.get(cancellation.eventId());
                 Event event = events.get(id);
-                if (event != null && event.occursOn(cancellation.date())) {
+                if (event != null && event.matchesDate(cancellation.date())) {
                     cancellations.add(new Cancellation(id, cancellation.date()));
                 }
             }
@@ -412,7 +583,30 @@ public final class PlannerModel {
 
     private static Event copyEvent(Event event, String id, String placeId) {
         return new Event(id, event.title(), placeId, event.start(), event.end(), event.category(),
-                event.weekday(), event.date(), event.note(), event.customCategory(), event.customPlace());
+                event.weekday(), event.date(), event.note(), event.customCategory(), event.customPlace(), event.semester());
+    }
+
+    private Semester importSemester(Semester incoming) {
+        Semester matching = semesters.values().stream().filter(term -> term.name().equalsIgnoreCase(incoming.name())
+                && term.start().equals(incoming.start()) && term.end().equals(incoming.end())).findFirst().orElse(null);
+        if (matching != null) return matching;
+        Semester identified = semesters.get(incoming.id());
+        if (identified != null && identified.start().equals(incoming.start()) && identified.end().equals(incoming.end())
+                && identified.name().startsWith(incoming.name() + " (가져옴 ")) return identified;
+        String id = semesters.containsKey(incoming.id()) ? UUID.nameUUIDFromBytes((incoming.id() + "\n" + incoming.name()
+                + "\n" + incoming.start() + "\n" + incoming.end()).getBytes(StandardCharsets.UTF_8)).toString() : incoming.id();
+        Semester previous = semesters.get(id);
+        if (previous != null && previous.start().equals(incoming.start()) && previous.end().equals(incoming.end())) return previous;
+        if (previous != null) id = UUID.randomUUID().toString();
+        String name = incoming.name();
+        for (int number = 2; ; number++) {
+            String choice = name;
+            if (semesters.values().stream().noneMatch(term -> term.name().equalsIgnoreCase(choice))) break;
+            name = incoming.name() + " (가져옴 " + number + ")";
+        }
+        Semester result = new Semester(id, name, incoming.start(), incoming.end());
+        putSemester(result);
+        return result;
     }
 
     private void mergeCourseGroups(List<Event> shared,
@@ -444,6 +638,7 @@ public final class PlannerModel {
                         event.title().equals(old.title()) && event.buildingId().equals(old.buildingId())
                         && event.start().equals(old.start()) && event.end().equals(old.end())
                         && event.category() == old.category() && event.note().equals(old.note())
+                        && Objects.equals(event.semester(), old.semester())
                         && event.customCategory().equals(old.customCategory())
                         && event.customPlace().equals(old.customPlace())))) {
                     targetRoot = entry.getKey();
@@ -487,7 +682,7 @@ public final class PlannerModel {
 
     synchronized void restoreCancellation(String eventId, LocalDate date) {
         Event event = events.get(eventId);
-        if (event != null && event.occursOn(date)) cancellations.add(new Cancellation(eventId, date));
+        if (event != null && event.matchesDate(date)) cancellations.add(new Cancellation(eventId, date));
     }
 
     synchronized Map<LocalDate, String> dayNotes() {
