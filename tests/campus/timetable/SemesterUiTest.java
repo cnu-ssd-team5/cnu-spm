@@ -47,6 +47,7 @@ public final class SemesterUiTest {
     private static Object field(Object object,String name)throws Exception{Field f=object.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(object);}
     private static PlannerModel model(){PlannerModel m=new PlannerModel();m.putSemester(FIRST);m.putSemester(SECOND);return m;}
     private static Event course(String id,Semester term){return new Event(id,"Algorithms",building.id(),LocalTime.of(9,0),LocalTime.of(10,0),Category.CLASS,DayOfWeek.MONDAY,null,"","","",term);}
+    private static PlannerModel annualModel(){PlannerModel m=model();for(Semester term:List.of(FIRST,SECOND))m.putEvent(new Event(term.id(),term==FIRST?"1학기 과목":"2학기 과목",building.id(),LocalTime.of(9,0),LocalTime.of(10,0),Category.CLASS,DayOfWeek.MONDAY,null,"","","",term));return m;}
     private static JDialog editor(TimetablePanel panel,Event original){panel.refresh(DATE);return panel.createEditor(original,DayOfWeek.MONDAY,LocalTime.of(9,0),LocalTime.of(10,0),building);}
     private static JComboBox<?> category(JDialog editor){return all(editor,JComboBox.class).stream().filter(c->"일정 종류".equals(c.getAccessibleContext().getAccessibleName())).findFirst().orElseThrow();}
     private static void capture(JDialog dialog,String file)throws Exception{
@@ -180,6 +181,39 @@ public final class SemesterUiTest {
             named(panel,"timetable-semester",JComboBox.class).setSelectedItem(SECOND);
             JLabel period=(JLabel)field(panel,"period");ok(period.getText().contains("8/29")&&period.getText().contains("9/4"),"term did not navigate to its starting week");
             JButton gear=named(panel,"timetable-semester-settings",JButton.class);ok(gear.getIcon()!=null&&gear.getPreferredSize().height==28,"header gear missing");
+        });
+        test("semester-jump-is-followed-by-one-continuous-calendar",()->{
+            TimetablePanel panel=new TimetablePanel(map,annualModel(),()->true);panel.refresh(DATE);JComboBox<?> jump=named(panel,"timetable-semester",JComboBox.class);jump.setSelectedItem(FIRST);panel.refresh(LocalDate.of(2027,9,6));TimetableService service=(TimetableService)field(panel,"service");
+            ok(jump.getSelectedItem().equals(SECOND)&&service.visibleEvents().stream().map(Event::id).toList().equals(List.of(SECOND.id())),"old academic selection still filters September");
+            jump.setSelectedItem("학기로 이동");ok(service.visibleEvents().size()==1&&field(panel,"selectedDate").equals(LocalDate.of(2027,9,6)),"placeholder changed calendar visibility");
+        });
+        test("week-buttons-cross-from-spring-to-fall-and-back-with-right-date",()->{
+            PlannerModel m=annualModel();Path home=Files.createTempDirectory(output,"annual-");MainFrame frame=new MainFrame(map,new RouteService(map),m,home.resolve("state.xml"));
+            try{Method show=MainFrame.class.getDeclaredMethod("showView",String.class);show.setAccessible(true);show.invoke(frame,"주간시간표");JComboBox<?> jump=named(frame,"timetable-semester",JComboBox.class);jump.setSelectedItem(FIRST);
+                for(int i=0;i<28;i++)named(frame,"timetable-week-next",JButton.class).doClick(0);
+                LocalDate fall=FIRST.start().plusWeeks(28);TimetableService service=(TimetableService)field(field(frame,"timetable"),"service");
+                ok(field(frame,"selectedDate").equals(fall)&&jump.getSelectedItem().equals(SECOND)&&service.visibleEvents().stream().anyMatch(event->event.id().equals(SECOND.id())),"next week stalled in spring schedule");
+                ok(field(field(frame,"daily"),"date").equals(fall),"right day did not follow annual navigation");frame.setSize(1576,968);frame.addNotify();frame.validate();capture(frame.getContentPane(),"unified-fall-week.png");
+                for(int i=0;i<28;i++)named(frame,"timetable-week-previous",JButton.class).doClick(0);
+                ok(field(frame,"selectedDate").equals(FIRST.start())&&jump.getSelectedItem().equals(FIRST)&&service.visibleEvents().stream().anyMatch(event->event.id().equals(FIRST.id())),"previous week failed to restore spring");
+            }finally{frame.closeMapWorkspace();frame.dispose();}
+        });
+        test("semester-jump-veto-retains-current-date-and-calendar",()->{
+            TimetablePanel panel=new TimetablePanel(map,annualModel(),()->true,date->false);panel.refresh(DATE);JComboBox<?> jump=named(panel,"timetable-semester",JComboBox.class);jump.setSelectedItem(SECOND);
+            ok(field(panel,"selectedDate").equals(DATE)&&jump.getSelectedItem().equals(FIRST)&&((TimetableService)field(panel,"service")).visibleEvents().get(0).id().equals(FIRST.id()),"failed navigation changed visible semester");
+        });
+        test("registration-default-follows-date-but-existing-course-keeps-its-semester",()->{
+            PlannerModel m=annualModel();TimetablePanel panel=new TimetablePanel(map,m,()->true);panel.refresh(DATE);named(panel,"timetable-semester",JComboBox.class).setSelectedItem(FIRST);panel.refresh(LocalDate.of(2027,9,6));
+            JDialog added=panel.createEditor(null,DayOfWeek.MONDAY,LocalTime.of(11,0),LocalTime.NOON,null);
+            try{ok(named(added,"event-semester",JComboBox.class).getSelectedItem().equals(SECOND),"new fall class defaults to spring");}finally{added.dispose();}
+            JDialog edited=panel.createEditor(m.event(FIRST.id()),DayOfWeek.MONDAY,LocalTime.of(9,0),LocalTime.of(10,0),null);
+            try{ok(named(edited,"event-semester",JComboBox.class).getSelectedItem().equals(FIRST),"viewing fall rewrote existing spring course");}finally{edited.dispose();}
+        });
+        test("boundary-week-shows-fall-and-new-wednesday-class-gets-fall-default",()->{
+            PlannerModel m=annualModel();m.putEvent(new Event("fall-wed","2학기 첫 수업",building.id(),LocalTime.of(11,0),LocalTime.NOON,Category.CLASS,DayOfWeek.WEDNESDAY,null,"","","",SECOND));TimetablePanel panel=new TimetablePanel(map,m,()->true);panel.refresh(DATE);named(panel,"timetable-semester",JComboBox.class).setSelectedItem(FIRST);panel.refresh(LocalDate.of(2027,8,29));
+            ok(named(panel,"timetable-semester",JComboBox.class).getSelectedItem().equals("학기로 이동")&&((TimetableService)field(panel,"service")).visibleEvents().stream().anyMatch(event->event.id().equals("fall-wed")),"boundary week's fall class hidden");
+            JDialog dialog=panel.createEditor(null,DayOfWeek.WEDNESDAY,LocalTime.of(13,0),LocalTime.of(14,0),null);
+            try{ok(named(dialog,"event-semester",JComboBox.class).getSelectedItem().equals(SECOND),"day-specific semester default missed start of fall");}finally{dialog.dispose();}
         });
         test("schedule-context-switch-does-not-leak-other-model-semesters",()->{
             TimetablePanel panel=new TimetablePanel(map,model(),()->true);panel.setScheduleContext(map,new PlannerModel());

@@ -5,6 +5,7 @@ import java.awt.event.*;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Comparator;
 import java.util.Locale;
 import javax.swing.*;
 import campus.map.CampusMap;
@@ -37,6 +38,7 @@ final class SchedulePanel {
     private final JPanel dateSlot = Theme.transparent(new BorderLayout());
     private final JPanel collapseSlot = Theme.transparent(new BorderLayout());
     private final JPanel tasks = Theme.transparent(new GridLayout(0,1,0,8));
+    private final JCheckBox showCompleted = Theme.checkBox("완료 항목 보기", false);
     private final JPanel movement = Theme.transparent(new GridLayout(0,1,0,8));
     private final JPanel courses = Theme.transparent(new GridBagLayout());
     private final JButton addTask;
@@ -72,7 +74,16 @@ final class SchedulePanel {
         dayHeader.add(dayHeading, BorderLayout.CENTER);
         dayCard.add(dayHeader, BorderLayout.NORTH);
         stack.add(dayCard,c);
-        c.gridy++;stack.add(section("planner",Theme.heading("과제·할일",17),addTask,tasks),c);
+        showCompleted.setName("show-completed-tasks");
+        showCompleted.setFont(Theme.font(11,Font.PLAIN));showCompleted.setForeground(Theme.MUTED);
+        showCompleted.addActionListener(e->{
+            if(frame==null)setCompletedTasksVisible(showCompleted.isSelected());
+            else frame.setCompletedTasksVisible(showCompleted.isSelected());
+        });
+        JPanel taskContent=Theme.transparent(new BorderLayout(0,8));
+        JPanel taskFilter=Theme.transparent(new FlowLayout(FlowLayout.RIGHT,0,0));taskFilter.add(showCompleted);
+        taskContent.add(taskFilter,BorderLayout.NORTH);taskContent.add(tasks,BorderLayout.CENTER);
+        c.gridy++;stack.add(section("planner",Theme.heading("과제·할일",17),addTask,taskContent),c);
         c.gridy++;stack.add(section("pin",Theme.heading("이동 정보",17),null,movement),c);
         allMaterials=Theme.quietButton("전체보기","chevron",()->{if(frame!=null)frame.openMaterials();});
         allMaterials.setFont(Theme.font(11,Font.PLAIN));allMaterials.setBorder(BorderFactory.createEmptyBorder(4,0,4,0));
@@ -132,6 +143,20 @@ final class SchedulePanel {
         refreshTasks();refreshMovement();refreshCourses(occurrences);
     }
 
+    void expandEvent(String id){
+        List<Occurrence> occurrences=model.occurrences(date);
+        if(occurrences.stream().noneMatch(item->item.event().id().equals(id)))return;
+        expandedEvent=id;refreshSchedule(occurrences,displayedLegs);panel.revalidate();panel.repaint();
+        SwingUtilities.invokeLater(()->{
+            if(!id.equals(expandedEvent))return;
+            Rectangle target=null;
+            for(Component child:schedule.getComponents())
+                if(("schedule-summary:"+id).equals(child.getName())||("schedule-details:"+id).equals(child.getName()))
+                    target=target==null?child.getBounds():target.union(child.getBounds());
+            if(target!=null)schedule.scrollRectToVisible(target);
+        });
+    }
+
     private JPanel compactEvent(Occurrence occurrence){
         Event event=occurrence.event();JPanel row=Theme.transparent(new BorderLayout(8,0));
         JLabel time=Theme.label(TimePicker.display(event.start())+" – "+TimePicker.display(event.end()),11,Theme.INK);
@@ -162,20 +187,25 @@ final class SchedulePanel {
 
     private List<Deadline> visibleTasks(LocalDate day){
         LinkedHashMap<String,Deadline> all=new LinkedHashMap<>();
-        model.plannerTasks(day).forEach(task->all.put(task.id(),task));
-        model.deadlines().stream().filter(task->!day.isBefore(task.plannerDate())&&!day.isAfter(task.date())).forEach(task->all.put(task.id(),task));
+        model.plannerTasks(day).stream().filter(task->!task.deadlineLinked()).forEach(task->all.put(task.id(),task));
+        model.deadlines().stream().filter(task->!day.isAfter(task.date())).forEach(task->all.put(task.id(),task));
         return List.copyOf(all.values());
     }
+    void setCompletedTasksVisible(boolean visible){
+        showCompleted.setSelected(visible);refreshTasks();panel.revalidate();panel.repaint();
+    }
     private void refreshTasks(){
-        tasks.removeAll();List<Deadline> items=visibleTasks(date);
-        if(items.isEmpty())tasks.add(Theme.label("예정된 할 일이 없습니다.",12,Theme.MUTED));
+        tasks.removeAll();List<Deadline> candidates=visibleTasks(date);
+        List<Deadline> items=candidates.stream().filter(task->showCompleted.isSelected()||!task.completed())
+                .sorted(Comparator.comparing(Deadline::completed)).toList();
+        if(items.isEmpty())tasks.add(Theme.label(candidates.isEmpty()?"예정된 할 일이 없습니다.":"모든 과제·할일을 완료했습니다.",12,Theme.MUTED));
         for(Deadline item:items){
             JPanel row=Theme.transparent(new BorderLayout(4,0));
-            JCheckBox done=Theme.checkBox(item.title(),item.completed());done.setName("summary-task:"+item.id());
+            JCheckBox done=Theme.checkBox(item.displayTitle(),item.completed());done.setName("summary-task:"+item.id());
             done.setOpaque(false);done.setFont(Theme.font(12,Font.PLAIN));done.setForeground(item.completed()?Theme.MUTED:Theme.INK);
-            done.setToolTipText(item.title());done.setEnabled(frame!=null);
+            done.setToolTipText(item.displayTitle()+" · "+item.taskCategory());done.setEnabled(frame!=null);
             done.addActionListener(e->frame.toggleDailyTask(item));row.add(done,BorderLayout.CENTER);
-            JLabel due=Theme.label(item.deadlineLinked()?"D"+(java.time.temporal.ChronoUnit.DAYS.between(date,item.date())==0?"-day":"-"+java.time.temporal.ChronoUnit.DAYS.between(date,item.date())):"",10,Theme.TODAY_TEXT);
+            JLabel due=Theme.label(item.completed()?"완료":item.deadlineLinked()?"D"+(java.time.temporal.ChronoUnit.DAYS.between(date,item.date())==0?"-day":"-"+java.time.temporal.ChronoUnit.DAYS.between(date,item.date())):"",10,item.completed()?Theme.MUTED:Theme.TODAY_TEXT);
             row.add(due,BorderLayout.EAST);tasks.add(row);
         }
     }
@@ -264,6 +294,7 @@ final class SchedulePanel {
         Event event=occurrence.event();
         boolean canceled=occurrence.canceled();
         JPanel card=Theme.card(new BorderLayout(0,8));
+        card.setName("schedule-details:"+event.id());
         card.setBackground(canceled ? new Color(247,248,250) : Color.WHITE);
         card.setBorder(BorderFactory.createEmptyBorder(12,12,12,12));
         JPanel details=Theme.transparent(new GridBagLayout());

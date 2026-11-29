@@ -2,6 +2,9 @@ package campus.ui;
 
 import java.awt.*;
 import javax.swing.*;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
+import javax.swing.text.JTextComponent;
 import javax.swing.border.EmptyBorder;
 import javax.swing.plaf.FontUIResource;
 import java.util.Enumeration;
@@ -22,6 +25,50 @@ public final class Theme {
             "Noto Sans KR", "Noto Sans CJK KR", "NanumGothic", "나눔고딕");
 
     private Theme() { }
+
+    /** 폼의 레이블 위·아래, 입력 아래 간격을 공통으로 관리한다. */
+    public static final class Form extends JPanel {
+        private final GridBagConstraints position = new GridBagConstraints();
+        private final int top, labelGap, fieldGap;
+
+        public Form(int top, int labelGap, int fieldGap) {
+            super(new GridBagLayout());
+            this.top = top;
+            this.labelGap = labelGap;
+            this.fieldGap = fieldGap;
+            setOpaque(false);
+            position.gridx = 0;
+            position.gridy = 0;
+            position.weightx = 1;
+            position.fill = GridBagConstraints.HORIZONTAL;
+        }
+
+        public void field(String text, JComponent input) { field(text, input, MUTED); }
+
+        public void field(String text, JComponent input, Color color) {
+            JLabel label = Theme.label(text, 12, color);
+            label.setLabelFor(input);
+            input.getAccessibleContext().setAccessibleName(text);
+            row(label, top, labelGap);
+            row(input, 0, fieldGap);
+        }
+
+        public void row(JComponent component) { row(component, 0, fieldGap); }
+
+        public void row(JComponent component, int before, int after) {
+            position.insets = new Insets(before, 0, after, 0);
+            add(component, position);
+            position.gridy++;
+        }
+    }
+
+    public static void onTextChange(JTextComponent input, Runnable action) {
+        input.getDocument().addDocumentListener(new DocumentListener() {
+            @Override public void insertUpdate(DocumentEvent event) { action.run(); }
+            @Override public void removeUpdate(DocumentEvent event) { action.run(); }
+            @Override public void changedUpdate(DocumentEvent event) { action.run(); }
+        });
+    }
 
     private static String pickFont(String... names) {
         List<String> installed = List.of(GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames());

@@ -11,8 +11,6 @@ import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.Locale;
 import javax.swing.*;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
 
 /** The selected day's checklist, deadlines, and memo. */
 final class DailyPlannerPanel extends JPanel {
@@ -26,6 +24,7 @@ final class DailyPlannerPanel extends JPanel {
     private final JLabel weatherLabel = Theme.label("", 11, Theme.MUTED);
     private final JLabel taskCount = Theme.label(" ", 12, Theme.MUTED);
     private final JLabel deadlineCount = Theme.label(" ", 11, Theme.MUTED);
+    private final JCheckBox showCompleted = Theme.checkBox("완료 항목 보기", false);
     private final JPanel deadlineRows = Theme.transparent(new GridLayout(0, 1, 0, 8));
     private final JButton addTask;
     private final JButton addDeadline = Theme.button("+ 추가", false, this::addDeadline);
@@ -74,11 +73,7 @@ final class DailyPlannerPanel extends JPanel {
         memo.setLineWrap(true);
         memo.setWrapStyleWord(true);
         memo.getAccessibleContext().setAccessibleName("날짜별 메모");
-        memo.getDocument().addDocumentListener(new DocumentListener() {
-            @Override public void insertUpdate(DocumentEvent e) { saveMemo(); }
-            @Override public void removeUpdate(DocumentEvent e) { saveMemo(); }
-            @Override public void changedUpdate(DocumentEvent e) { saveMemo(); }
-        });
+        Theme.onTextChange(memo, this::saveMemo);
         notebook.add(Theme.scroll(memo), BorderLayout.CENTER);
         JPanel right = Theme.transparent(new GridLayout(2, 1, 0, 12));
         right.add(deadlinePanel());
@@ -139,11 +134,23 @@ final class DailyPlannerPanel extends JPanel {
         JPanel heading = Theme.transparent(new BorderLayout(4, 0));
         heading.add(Theme.heading("과제·할일 마감", 15), BorderLayout.CENTER);
         JPanel tools = Theme.transparent(new FlowLayout(FlowLayout.RIGHT, 4, 0));
-        tools.add(deadlineCount);
         addDeadline.getAccessibleContext().setAccessibleName("과제·할일 마감 추가");
         tools.add(addDeadline);
         heading.add(tools, BorderLayout.EAST);
-        panel.add(heading, BorderLayout.NORTH);
+        showCompleted.setName("show-completed-deadlines");
+        showCompleted.setFont(Theme.font(11, Font.PLAIN));
+        showCompleted.setForeground(Theme.MUTED);
+        showCompleted.addActionListener(e -> {
+            if (frame == null) setCompletedTasksVisible(showCompleted.isSelected());
+            else frame.setCompletedTasksVisible(showCompleted.isSelected());
+        });
+        JPanel filter = Theme.transparent(new BorderLayout(8, 0));
+        filter.add(deadlineCount, BorderLayout.WEST);
+        filter.add(showCompleted, BorderLayout.EAST);
+        JPanel header = Theme.transparent(new BorderLayout(0, 4));
+        header.add(heading, BorderLayout.NORTH);
+        header.add(filter, BorderLayout.SOUTH);
+        panel.add(header, BorderLayout.NORTH);
         JPanel rows = new JPanel(new BorderLayout()) {
             @Override public Dimension getPreferredSize() {
                 return new Dimension(0, super.getPreferredSize().height);
@@ -155,23 +162,23 @@ final class DailyPlannerPanel extends JPanel {
         return panel;
     }
 
+    void setCompletedTasksVisible(boolean visible) {
+        showCompleted.setSelected(visible);
+        if (date != null) refreshDeadlines();
+    }
+
     private void refreshDeadlines() {
         var visible = model.deadlines().stream()
-                .filter(deadline -> !date.isBefore(deadline.plannerDate()) && !date.isAfter(deadline.date()))
+                .filter(deadline -> !date.isAfter(deadline.date()))
                 .toList();
         deadlineRows.removeAll();
-        int pendingCount = 0;
-        for (Deadline deadline : visible) {
-            if (deadline.completed()) continue;
-            deadlineRows.add(deadlineCard(deadline));
-            pendingCount++;
-        }
+        long pendingCount = visible.stream().filter(deadline -> !deadline.completed()).count();
         deadlineCount.setText("미완료 " + pendingCount + "개");
-        for (Deadline deadline : visible) {
-            if (deadline.completed() && deadline.date().equals(date)) deadlineRows.add(deadlineCard(deadline));
-        }
+        visible.stream().filter(deadline -> showCompleted.isSelected() || !deadline.completed())
+                .sorted(java.util.Comparator.comparing(Deadline::completed))
+                .forEach(deadline -> deadlineRows.add(deadlineCard(deadline)));
         if (deadlineRows.getComponentCount() == 0) {
-            deadlineRows.add(Theme.label("표시할 마감이 없습니다.", 12, Theme.MUTED));
+            deadlineRows.add(Theme.label(visible.isEmpty() ? "표시할 마감이 없습니다." : "모든 과제·할일을 완료했습니다.", 12, Theme.MUTED));
         }
         deadlineRows.revalidate();
         deadlineRows.repaint();
@@ -181,19 +188,16 @@ final class DailyPlannerPanel extends JPanel {
         long days = ChronoUnit.DAYS.between(date, deadline.date());
         String status = deadline.completed() ? "완료" : days == 0 ? "D-day · 마감일" : "D-" + days + " · " + days + "일 남음";
         String due = deadline.date().format(DUE_DATE);
-        String title = Theme.html(deadline.title());
-        JButton item = Theme.button("<html>" + title + "<br><small>" + due + " · " + status + "</small></html>",
+        String title = Theme.html(deadline.displayTitle());
+        JButton item = Theme.button("<html>" + title + "<br><small>" + deadline.taskCategory() + " · " + due + " · " + status + "</small></html>",
                 false, () -> frame.editDeadline(deadline, deadline.plannerDate(), true));
         item.setName("deadline:" + deadline.id());
         item.setHorizontalAlignment(SwingConstants.LEFT);
         item.setToolTipText("<html>" + title + " · " + due + " · " + status + "</html>");
         item.setForeground(deadline.completed() ? Theme.MUTED : days == 0 ? Theme.TODAY_TEXT : Theme.INK);
         JCheckBox complete = Theme.checkBox("",deadline.completed());
-        complete.setSelected(deadline.completed());
-
-        complete.setOpaque(false);
         complete.setToolTipText("완료 상태 변경");
-        complete.getAccessibleContext().setAccessibleName(deadline.title() + " 완료");
+        complete.getAccessibleContext().setAccessibleName(deadline.displayTitle() + " 완료");
         complete.addActionListener(e -> frame.toggleDailyTask(deadline));
         JPanel row = Theme.transparent(new BorderLayout(4, 0));
         row.add(complete, BorderLayout.WEST);
@@ -231,25 +235,20 @@ final class DailyPlannerPanel extends JPanel {
         };
         row.setOpaque(false);
         row.setBorder(BorderFactory.createEmptyBorder(8, 8, 12, 8));
-        JCheckBox checkbox = Theme.checkBox("",task.completed());
-        checkbox.putClientProperty("html.disable", true);
-        checkbox.setText(task.title());
-        checkbox.setSelected(task.completed());
-
+        JCheckBox checkbox = Theme.checkBox(task.displayTitle(), task.completed());
         checkbox.setName("daily-task:" + task.id());
-        checkbox.setToolTipText("<html>" + Theme.html(task.title()) + "</html>");
+        checkbox.setToolTipText("<html>" + Theme.html(task.displayTitle()) + " · " + task.taskCategory() + "</html>");
         checkbox.setFont(Theme.font(13, Font.BOLD));
         checkbox.setForeground(task.completed() ? COMPLETE_TEXT : ACTIVE_TEXT);
-        checkbox.setOpaque(false);
         checkbox.addActionListener(e -> frame.toggleDailyTask(task));
         row.add(checkbox, BorderLayout.NORTH);
         JPanel actions = Theme.transparent(new FlowLayout(FlowLayout.RIGHT, 4, 0));
         JButton edit = Theme.button("편집", false, () -> frame.editDeadline(task, task.plannerDate(), false));
         edit.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
-        edit.getAccessibleContext().setAccessibleName(task.title() + " 편집");
+        edit.getAccessibleContext().setAccessibleName(task.displayTitle() + " 편집");
         JButton delete = Theme.deleteButton("삭제", () -> frame.deleteDailyTask(task));
         delete.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
-        delete.getAccessibleContext().setAccessibleName(task.title() + " 삭제");
+        delete.getAccessibleContext().setAccessibleName(task.displayTitle() + " 삭제");
         actions.add(edit);
         actions.add(delete);
         JPanel details = Theme.transparent(new BorderLayout(0, 4));

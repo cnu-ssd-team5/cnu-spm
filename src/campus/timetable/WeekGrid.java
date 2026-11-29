@@ -20,6 +20,7 @@ final class WeekGrid extends JPanel implements Scrollable {
 
     private final RangeEditor editor;
     private final java.util.function.Predicate<LocalDate> selectDate;
+    private java.util.function.Consumer<Event> eventSelection=event->{};
     private final Map<Rectangle,Event> boxes = new LinkedHashMap<>();
     private int first = 8, last = 24;
     private static final int LEFT = 56, TOP = 8, HEADER_HEIGHT = 38, HOUR = 72, START_SNAP = 30, END_SNAP = 5;
@@ -77,8 +78,10 @@ final class WeekGrid extends JPanel implements Scrollable {
 
                 if (suppressClick) { suppressClick=false; return; }
                 if(SwingUtilities.isLeftMouseButton(e)&&inGrid(e.getPoint())){
+                    Event selected=hit(e.getPoint());
                     JPopupMenu menu=e.getClickCount()==2?menuAt(e.getPoint()):null;
                     if(!selectDate.test(service.dateFor(dayAt(e.getPoint()))))return;
+                    if(selected!=null)eventSelection.accept(selected);
                     if(menu!=null)((JMenuItem)menu.getComponent(0)).doClick();
                 }
             }
@@ -124,6 +127,8 @@ final class WeekGrid extends JPanel implements Scrollable {
     }
 
     private final java.util.function.BooleanSupplier save;
+
+    void setEventSelection(java.util.function.Consumer<Event> listener){eventSelection=Objects.requireNonNull(listener);}
 
     boolean confirmDelete(Component owner, Event event) {
         String message = event.recurring() ? "이 반복 일정의 모든 요일을 삭제할까요?" : "이 일정을 삭제할까요?";

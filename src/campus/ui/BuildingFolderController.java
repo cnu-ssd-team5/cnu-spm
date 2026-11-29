@@ -41,6 +41,10 @@ public final class BuildingFolderController {
         closeInline();
         operations.clear(); // 이전 경로를 가리키는 실행 취소 기록은 사용할 수 없다.
     }
+    public void emptyFoldersRemoved(){
+        if(preview!=null&&!preview.refreshAfterCleanup())closePreview();
+        if(inline!=null&&!inline.refreshAfterCleanup())closeInline();
+    }
     public void closePreview() {
         if(preview!=null && !isWorking()) {
             preview.dispose();

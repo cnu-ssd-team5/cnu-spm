@@ -2,15 +2,12 @@ package campus.ui;
 
 import java.awt.*;
 import java.awt.event.*;
-import java.util.Comparator;
-import java.util.Locale;
 import java.util.Objects;
 import javax.swing.*;
 import javax.swing.event.*;
 import campus.map.CampusMap;
 import campus.map.CampusMap.Building;
 import campus.model.PlannerModel;
-import campus.places.PlaceService;
 
 /** Map context: searchable places, real route endpoints and shortcuts. */
 final class PlacesPanel {
@@ -18,6 +15,8 @@ final class PlacesPanel {
     private final MainFrame frame;
     private CampusMap data;
     private PlannerModel model;
+    private final campus.places.PlaceSearchService placeSearch;
+    private final java.util.List<PlaceSearchSuggestions> suggestions=new java.util.ArrayList<>();
     private final JTextField search = Theme.searchField("캠퍼스 내 장소 검색");
     private final JCheckBox favoritesOnly = Theme.checkBox("즐겨찾기만 보기",false);
     private final DefaultListModel<Building> buildingItems = new DefaultListModel<>();
@@ -32,7 +31,12 @@ final class PlacesPanel {
     private boolean refreshing, pinsOnly;
 
     PlacesPanel(MainFrame frame, CampusMap data, PlannerModel model) {
+        this(frame,data,model,new campus.places.PlaceSearchService(data,model));
+    }
+
+    PlacesPanel(MainFrame frame, CampusMap data, PlannerModel model,campus.places.PlaceSearchService placeSearch) {
         this.frame=frame;this.data=data;this.model=model;
+        this.placeSearch=placeSearch;search.setName("map-place-search");
         favoriteButton=Theme.button("즐겨찾기",false,()->frame.toggleFavorite());
         addEvent=Theme.actionRow("일정 추가","calendar",()->frame.edit(null));
         JPanel heading=Theme.transparent(new BorderLayout(0,12));
@@ -44,8 +48,9 @@ final class PlacesPanel {
             public void insertUpdate(DocumentEvent e){changed();}
             public void removeUpdate(DocumentEvent e){changed();}
             public void changedUpdate(DocumentEvent e){changed();}
-            private void changed(){refreshBuildings();if(search.isFocusOwner()&&search.isShowing())showResults();}
+            private void changed(){refreshBuildings();}
         });
+        installSearchSuggestions(search,true);
         favoritesOnly.setOpaque(false);favoritesOnly.setFont(Theme.font(12,Font.PLAIN));
         favoritesOnly.addActionListener(e->refreshBuildings());
         buildings.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
@@ -55,7 +60,8 @@ final class PlacesPanel {
             @Override public Component getListCellRendererComponent(JList<?> list,Object value,int index,boolean selected,boolean focus){
                 JLabel label=(JLabel)super.getListCellRendererComponent(list,value,index,selected,focus);
                 Building b=(Building)value;
-                label.setText((PlacesPanel.this.model.isFavorite(b.id())?"★  ":"")+b.name());
+                var match=placeSearch.match(b,search.getText(),true);
+                label.setText(match==null?"<html>"+Theme.html(b.name())+"</html>":PlaceSearchSuggestions.label(match,search.getText()));
                 label.setFont(Theme.font(12,Font.PLAIN));label.setBorder(BorderFactory.createEmptyBorder(0,12,0,8));
                 label.setBackground(selected?Theme.PALE_BLUE:Color.WHITE);label.setForeground(selected?Theme.BLUE:Theme.INK);
                 label.setToolTipText(b.name());return label;
@@ -63,7 +69,12 @@ final class PlacesPanel {
         });
         buildings.addListSelectionListener(e->{if(!e.getValueIsAdjusting()&&!refreshing&&buildings.getSelectedValue()!=null)frame.selectBuilding(buildings.getSelectedValue());});
         buildings.addMouseListener(new MouseAdapter(){
-            @Override public void mouseClicked(MouseEvent e){if(SwingUtilities.isLeftMouseButton(e))results.setVisible(false);}
+            @Override public void mouseClicked(MouseEvent e){
+                int row=buildings.locationToIndex(e.getPoint());
+                if(SwingUtilities.isLeftMouseButton(e)&&row>=0&&buildings.getCellBounds(row,row).contains(e.getPoint())){
+                    results.setVisible(false);frame.selectSearchResult(buildingItems.get(row));
+                }
+            }
             @Override public void mousePressed(MouseEvent e){noteMenu(e);}
             @Override public void mouseReleased(MouseEvent e){noteMenu(e);}
             private void noteMenu(MouseEvent e){
@@ -121,8 +132,7 @@ final class PlacesPanel {
     private void populateEndpoints(){
         for(JComboBox<Building> choice:java.util.List.of(fromChoice,toChoice)){
             choice.removeAllItems();choice.addItem(null);
-            data.buildings().stream().filter(PlaceService::hasName)
-                    .sorted(Comparator.comparing(Building::name)).forEach(choice::addItem);
+            placeSearch.search("",false).stream().map(campus.places.PlaceSearchService.Match::building).forEach(choice::addItem);
         }
     }
     void installFileSearch(JButton button){
@@ -140,12 +150,20 @@ final class PlacesPanel {
     }
     private void showResults(){
         if(!search.isShowing())return;
+        suggestions.forEach(PlaceSearchSuggestions::dismiss);
         results.show(search,0,search.getHeight()+5);
-        search.requestFocusInWindow();
     }
-    void closePopup(){results.setVisible(false);}
+    void installSearchSuggestions(JTextField input,boolean filtered){
+        suggestions.add(new PlaceSearchSuggestions(input,text->placeSearch.search(text).stream()
+                .filter(match->!filtered||!favoritesOnly.isSelected()||model.isFavorite(match.building().id()))
+                .filter(match->!filtered||!pinsOnly||match.building().id().startsWith("pin:")||!model.buildingNote(match.building().id()).isBlank()).toList(),building->{
+                    if(input!=search){favoritesOnly.setSelected(false);pinsOnly=false;search.setText(building.name());}
+                    closePopup();frame.selectSearchResult(building);
+                }));
+    }
+    void closePopup(){results.setVisible(false);suggestions.forEach(PlaceSearchSuggestions::dismiss);}
     void setScheduleContext(CampusMap data,PlannerModel model){
-        this.data=data;this.model=model;populateEndpoints();
+        closePopup();this.data=data;this.model=model;placeSearch.setContext(data,model);populateEndpoints();
     }
     void refresh(){refreshBuildings();updateSelectedBuilding();}
     void showSelected(Building building){
@@ -160,16 +178,12 @@ final class PlacesPanel {
         favoriteButton.setText(selected!=null&&model.isFavorite(selected.id())?"★ 해제":"☆ 즐겨찾기");
     }
     private void refreshBuildings(){
-        boolean old=refreshing;refreshing=true;String query=search.getText().strip().toLowerCase(Locale.ROOT);buildingItems.clear();
-        data.buildings().stream().filter(b->matchesSearch(b,query))
+        boolean old=refreshing;refreshing=true;buildingItems.clear();
+        placeSearch.search(search.getText()).stream().map(campus.places.PlaceSearchService.Match::building)
                 .filter(b->!favoritesOnly.isSelected()||model.isFavorite(b.id()))
                 .filter(b->!pinsOnly||b.id().startsWith("pin:")||!model.buildingNote(b.id()).isBlank())
-                .sorted(Comparator.comparing((Building b)->!model.isFavorite(b.id())).thenComparing(Building::name)).forEach(buildingItems::addElement);
+                .forEach(buildingItems::addElement);
         if(frame.selectedBuilding()!=null)buildings.setSelectedValue(frame.selectedBuilding(),true);
         buildingCount.setText(buildingItems.size()+"개 장소");refreshing=old;
-    }
-    private boolean matchesSearch(Building building,String query){
-        if(!query.isEmpty()&&model.buildingNote(building.id()).toLowerCase(Locale.ROOT).contains(query))return true;
-        return PlaceService.hasName(building)&&building.name().toLowerCase(Locale.ROOT).contains(query);
     }
 }

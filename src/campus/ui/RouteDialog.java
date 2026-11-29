@@ -1,7 +1,6 @@
 package campus.ui;
 
 import java.awt.*;
-import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -30,11 +29,22 @@ final class RouteDialog extends JDialog {
         return dialog.result;
     }
 
+    static Result open(JFrame owner,CampusMap data,RouteService routes,PlannerModel model,Building initial,Building destination,
+                       campus.places.PlaceSearchService placeSearch){
+        RouteDialog dialog=new RouteDialog(owner,data,routes,model,initial,destination,placeSearch);dialog.setVisible(true);return dialog.result;
+    }
+
     private RouteDialog(JFrame owner, CampusMap data, RouteService routes, PlannerModel model, Building initial, Building destination) {
+        this(owner,data,routes,model,initial,destination,new campus.places.PlaceSearchService(data,model));
+    }
+
+    private RouteDialog(JFrame owner,CampusMap data,RouteService routes,PlannerModel model,Building initial,Building destination,
+                        campus.places.PlaceSearchService placeSearch){
         super(owner, "건물 간 최단거리 찾기", true);
         this.routes = routes;
-        from = new PlacePicker(data, model);
-        to = new PlacePicker(data, model);
+        from = new PlacePicker(data,model,placeSearch);
+        to = new PlacePicker(data,model,placeSearch);
+        from.query.setName("route-from-search");to.query.setName("route-to-search");
         from.select(initial);
         to.select(destination);
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
@@ -106,18 +116,22 @@ final class RouteDialog extends JDialog {
         private final JTextField query = new JTextField();
         private final JComboBox<Building> choices = new JComboBox<>();
         private final List<Building> buildings;
+        private final campus.places.PlaceSearchService placeSearch;
 
         PlacePicker(CampusMap data, PlannerModel model) {
+            this(data,model,new campus.places.PlaceSearchService(data,model));
+        }
+
+        PlacePicker(CampusMap data,PlannerModel model,campus.places.PlaceSearchService placeSearch){
             super(new BorderLayout(0, 8));
+            this.placeSearch=placeSearch;
             setOpaque(false);
             Theme.field(query);
             query.setToolTipText("건물 이름을 입력하고 아래 목록에서 선택하세요.");
             choices.setFont(Theme.font(13, Font.PLAIN));
             choices.setBackground(Color.WHITE);
             choices.setMaximumRowCount(10);
-            buildings = data.buildings().stream().filter(PlaceService::hasName).sorted(Comparator
-                    .comparing((Building building) -> !model.isFavorite(building.id()))
-                    .thenComparing(Building::name)).toList();
+            buildings=placeSearch.search("",false).stream().map(campus.places.PlaceSearchService.Match::building).toList();
             Set<String> duplicateNames = new HashSet<>();
             Set<String> seenNames = new HashSet<>();
             for (Building building : buildings) {
@@ -131,7 +145,7 @@ final class RouteDialog extends JDialog {
                         text = (model.isFavorite(building.id()) ? "★ " : "") + building.name();
                         if (duplicateNames.contains(building.name())) text += " · " + building.id();
                     }
-                    return super.getListCellRendererComponent(list, text, index, selected, focus);
+                    return super.getListCellRendererComponent(list,"<html>"+PlaceSearchSuggestions.highlight(text,query.getText())+"</html>",index,selected,focus);
                 }
             });
             refresh();
@@ -140,6 +154,7 @@ final class RouteDialog extends JDialog {
                 public void removeUpdate(DocumentEvent e) { refresh(); }
                 public void changedUpdate(DocumentEvent e) { refresh(); }
             });
+            new PlaceSearchSuggestions(query,text->placeSearch.search(text,false),building->choices.setSelectedItem(building));
             add(query, BorderLayout.NORTH);
             add(choices, BorderLayout.CENTER);
         }
@@ -160,10 +175,8 @@ final class RouteDialog extends JDialog {
             String filter = PlaceService.nameKey(query.getText());
             choices.removeAllItems();
             choices.addItem(null);
-            for (Building building : buildings) {
-                if (PlaceService.nameKey(building.name()).contains(filter)) choices.addItem(building);
-            }
-            if (previous != null && PlaceService.nameKey(previous.name()).contains(filter)) {
+            placeSearch.search(query.getText(),false).stream().map(campus.places.PlaceSearchService.Match::building).forEach(choices::addItem);
+            if (previous != null && (filter.isEmpty()||placeSearch.matchesName(previous,query.getText()))) {
                 if (!buildings.contains(previous)) choices.addItem(previous);
                 choices.setSelectedItem(previous);
             } else if (choices.getItemCount() == 2) {

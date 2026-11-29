@@ -105,6 +105,7 @@ public final class MainFrame extends JFrame {
     private final JButton workspaceButton = Theme.button("집중 모드", false, this::toggleWorkspace);
     private MapWorkspace mapWorkspace;
     private final JTextField globalSearch = Theme.searchField("건물 · 장소 · 메모 검색");
+    private final campus.places.PlaceSearchService placeSearch;
     private final JButton dateButton = Theme.button("", false, this::showWeekPicker);
     private final JButton previousDate = Theme.quietButton("‹", "chevron", () -> selectWeekDate(selectedDate.minusDays(1)));
     private final JButton nextDate = Theme.quietButton("›", "chevron", () -> selectWeekDate(selectedDate.plusDays(1)));
@@ -130,6 +131,7 @@ public final class MainFrame extends JFrame {
         this.routes = routes;
         this.plans = new DayPlanService(data, routes);
         this.model = model;
+        placeSearch=new campus.places.PlaceSearchService(data,model);
         this.statePath = statePath;
         profiles = new ScheduleProfiles(statePath.resolveSibling("friends"));
         placeService=new PlaceService(data,model,routes);
@@ -144,7 +146,7 @@ public final class MainFrame extends JFrame {
         map.connectFolders(folders);
         map.setRouteMenu(this::routeMenu);
         map.setPinCreator(this::addPin);
-        timetable=new TimetablePanel(data,model,this::saveChanged,date -> { changeDate(date); return selectedDate.equals(date); },this::selectTimetableDate);
+        timetable=new TimetablePanel(data,model,this::saveChanged,date -> { changeDate(date); return selectedDate.equals(date); },this::selectTimetableDate,placeSearch);
         calendar=new CalendarPanel(model,this::changeDate,this::openPlanner);
         JPanel timetableView = Theme.transparent(new BorderLayout());
         timetableView.add(weekNavigation, BorderLayout.NORTH);
@@ -152,8 +154,9 @@ public final class MainFrame extends JFrame {
         materials=new CourseMaterialsPanel(model,data,folders);
         dailyPlanner=new DailyPlannerPanel(this,model);
         week = new WeekBar(this, model);
-        places = new PlacesPanel(this, data, model);
+        places = new PlacesPanel(this, data, model,placeSearch);
         daily = new SchedulePanel(this, data, model);
+        timetable.setEventSelection(event->daily.expandEvent(event.id()));
         noteTimer = new javax.swing.Timer(600, e -> persist());
         noteTimer.setRepeats(false);
         notifications=new NotificationCenter(this::showNotification);
@@ -245,10 +248,12 @@ public final class MainFrame extends JFrame {
             @Override public Dimension getMinimumSize(){return new Dimension(140,44);}
         };
         searchSlot.setOpaque(false);globalSearch.setPreferredSize(new Dimension(340,44));globalSearch.setMinimumSize(new Dimension(140,44));searchSlot.add(globalSearch);
+        globalSearch.setName("global-place-search");
         globalSearch.addActionListener(e->{
             if(folders.isBusy())return;showView("지도");navigationCollapsed=false;updateWorkspaceVisibility();revalidate();
             places.searchFor(globalSearch.getText(),globalSearch);
         });top.add(searchSlot,c);
+        places.installSearchSuggestions(globalSearch,false);
         c.gridx++;c.weightx=0;c.fill=GridBagConstraints.NONE;c.insets=new Insets(0,0,0,0);
         top.add(timeTools,c);
         header.add(top,BorderLayout.NORTH);
@@ -702,13 +707,17 @@ public final class MainFrame extends JFrame {
         unsaved=true;boolean saved=persist();refresh();return saved;
     }
     void editDeadline(PlannerModel.Deadline item,LocalDate date,boolean linked) {
-        var result=DeadlineDialog.open(this,date,item,linked);if(result==null)return;
+        var result=DeadlineDialog.open(this,displayedModel(),date,item,linked);if(result==null)return;
         if(result.deleted())displayedModel().removeDeadline(result.deadline().id());else displayedModel().putDeadline(result.deadline());
         saveChanged();
     }
     void toggleDailyTask(PlannerModel.Deadline task) {
         displayedModel().toggleDeadline(task.id());
         saveChanged();
+    }
+    void setCompletedTasksVisible(boolean visible) {
+        daily.setCompletedTasksVisible(visible);
+        dailyPlanner.setCompletedTasksVisible(visible);
     }
     void deleteDailyTask(PlannerModel.Deadline task) {
         if (JOptionPane.showConfirmDialog(this, "이 체크리스트 항목을 삭제할까요?", "항목 삭제",
@@ -925,7 +934,7 @@ public final class MainFrame extends JFrame {
     void findInlineRoute(Building source,Building destination){
         if(folders.isBusy())return;
         if(source==null||destination==null){
-            RouteDialog.Result chosen=RouteDialog.open(this,displayedPlaces(),displayedRoutes(),displayedModel(),source,destination);
+            RouteDialog.Result chosen=RouteDialog.open(this,displayedPlaces(),displayedRoutes(),displayedModel(),source,destination,placeSearch);
             if(chosen!=null)showRoute(chosen);
             return;
         }
@@ -1042,7 +1051,7 @@ public final class MainFrame extends JFrame {
     }
 
     private void findRoute() {
-        RouteDialog.Result result = RouteDialog.open(this, displayedPlaces(), displayedRoutes(), displayedModel(), routeFrom==null?selectedBuilding:routeFrom, routeTo);
+        RouteDialog.Result result = RouteDialog.open(this, displayedPlaces(), displayedRoutes(), displayedModel(), routeFrom==null?selectedBuilding:routeFrom, routeTo,placeSearch);
         if (result == null) return;
         showRoute(result);
     }
@@ -1096,6 +1105,12 @@ public final class MainFrame extends JFrame {
         visibleMap().select(building.id());
         places.showSelected(building);
         updateMapSelection();
+    }
+
+    void selectSearchResult(Building building) {
+        if(folders.isBusy())return;
+        showView("지도");
+        if("지도".equals(activeView))selectBuilding(building);
     }
 
     void toggleFavorite() {

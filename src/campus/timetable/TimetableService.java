@@ -13,8 +13,9 @@ import java.util.*;
 public final class TimetableService {
     private PlannerModel model;
     private LocalDate weekStart;
-    private Semester semester;
-    public void semester(Semester value) { semester = value; }
+    private Semester defaultSemester;
+    /** 새 수업의 초기 학기. 표시할 일정은 학기 선택과 무관하게 실제 날짜로 결정한다. */
+    public void semester(Semester value) { defaultSemester = value; }
     public void weekOf(LocalDate date) {
         weekStart = sunday(date);
     }
@@ -26,9 +27,7 @@ public final class TimetableService {
         return (weekStart == null ? sunday(PlannerTime.today()) : weekStart).plusDays(day.getValue() % 7);
     }
     public List<PlannerModel.Occurrence> occurrences(DayOfWeek day) {
-        return model.occurrences(dateFor(day)).stream().filter(occurrence -> semester == null
-                || occurrence.event().category() != Category.CLASS || occurrence.event().semester() != null
-                && occurrence.event().semester().id().equals(semester.id())).toList();
+        return model.occurrences(dateFor(day));
     }
     public List<Event> visibleEvents() {
         List<Event> result = new ArrayList<>();
@@ -44,7 +43,7 @@ public final class TimetableService {
                              LocalTime end, Category category, LocalDate date, String note,
                              String customCategory, String customPlace) {
         return prepareOnce(original, title, building, start, end, category, date, note, customCategory, customPlace,
-                original == null ? semester : original.semester());
+                original == null ? defaultSemester : original.semester());
     }
     public Event prepareOnce(Event original, String title, String building, LocalTime start,
                              LocalTime end, Category category, LocalDate date, String note,
@@ -72,7 +71,7 @@ public final class TimetableService {
     public List<Event> prepare(Event original,String title,String building,LocalTime start,LocalTime end,
                                Category category,Set<DayOfWeek> days,String note,String customCategory,String customPlace) {
         return prepare(original, title, building, start, end, category, days, note, customCategory, customPlace,
-                original == null ? semester : original.semester());
+                original == null ? defaultSemester : original.semester());
     }
     public List<Event> prepare(Event original,String title,String building,LocalTime start,LocalTime end,
                                Category category,Set<DayOfWeek> days,String note,String customCategory,String customPlace,Semester term) {

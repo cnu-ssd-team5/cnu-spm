@@ -32,7 +32,7 @@ public final class DeadlineReminderService {
             if(item.completed()||days<0||days>1)continue;
             String key=item.id()+"|"+item.date()+"|"+today;
             if(sent.containsKey(key))continue;
-            Reminder reminder=new Reminder(key,"과제·할일 마감",item.title()+" · "+(days==0?"오늘 마감":"내일 마감")+" ("+item.date()+")");
+            Reminder reminder=new Reminder(key,"과제·할일 마감",item.displayTitle()+" · "+(days==0?"오늘 마감":"내일 마감")+" ("+item.date()+")");
             try{deliver.accept(reminder);}catch(RuntimeException e){lastError="알림 전달을 다시 시도합니다.";continue;}
             sent.setProperty(key,today.toString());changed=true;count++;
         }

@@ -61,7 +61,7 @@ public final class PlannerStore {
                 throw new IOException("개인 일정 파일 형식이 올바르지 않습니다.");
             }
             String version = root.getAttribute("version");
-            if (!version.isEmpty() && !Set.of("1","2","3","4","5").contains(version)) {
+            if (!version.isEmpty() && !Set.of("1","2","3","4","5","6").contains(version)) {
                 throw new IOException("지원하지 않는 개인 일정 파일 버전입니다: " + version);
             }
             PlannerModel model = new PlannerModel();
@@ -84,11 +84,11 @@ public final class PlannerStore {
                 String semesterId = element.getAttribute("semester");
                 Semester semester = semesterId.isEmpty() ? null : model.semester(semesterId);
                 if (!semesterId.isEmpty() && semester == null) {
-                    if (Set.of("4","5").contains(version)) throw new IOException("일정의 학기를 찾을 수 없습니다: " + semesterId);
+                    if (Set.of("4","5","6").contains(version)) throw new IOException("일정의 학기를 찾을 수 없습니다: " + semesterId);
                     semester = Semester.legacy(semesterId);
                     model.putSemester(semester);
                 }
-                if (!Set.of("4","5").contains(version) && !"CLASS".equals(category)) semester = null;
+                if (!Set.of("4","5","6").contains(version) && !"CLASS".equals(category)) semester = null;
                 PlannerModel.Event event = new PlannerModel.Event(id,
                         requiredAttribute(element, "title"),
                         requiredAttribute(element, "buildingId"),
@@ -156,6 +156,7 @@ public final class PlannerStore {
                 }
                 String completedOn = element.getAttribute("completedOn");
                 String priority = element.getAttribute("priority");
+                String taskCategory = element.getAttribute("taskCategory");
                 LocalDate date = LocalDate.parse(requiredAttribute(element, "date"));
                 String plannerDate = element.getAttribute("plannerDate");
                 String deadlineLinked = element.getAttribute("deadlineLinked");
@@ -166,7 +167,9 @@ public final class PlannerStore {
                         date, childText(element, "note"),
                         Boolean.parseBoolean(completed), completedOn.isEmpty() ? null : LocalDate.parse(completedOn),
                         priority.isEmpty() ? PlannerModel.TaskPriority.NORMAL : PlannerModel.TaskPriority.valueOf(priority),
-                        plannerDate.isEmpty() ? date : LocalDate.parse(plannerDate), !"false".equals(deadlineLinked)));
+                        plannerDate.isEmpty() ? date : LocalDate.parse(plannerDate), !"false".equals(deadlineLinked),
+                        taskCategory.isEmpty() ? PlannerModel.TaskCategory.TODO : PlannerModel.TaskCategory.valueOf(taskCategory),
+                        element.getAttribute("courseTitle")));
             }
             return new NamedSchedule(root.hasAttribute("name") ? root.getAttribute("name") : root.getAttribute("friend"), model);
         } catch (ParserConfigurationException | SAXException | RuntimeException exception) {
@@ -194,7 +197,7 @@ public final class PlannerStore {
             throw new IOException("일정 저장 형식을 준비할 수 없습니다.", exception);
         }
         Element root = document.createElement("campus-planner");
-        root.setAttribute("version", "5");
+        root.setAttribute("version", "6");
         if (!name.isBlank()) root.setAttribute("name", name);
         document.appendChild(root);
         // Capture schedules and their exceptions from the same consistent model state.
@@ -278,6 +281,10 @@ public final class PlannerStore {
                 Element element = append(document, deadlines, "deadline");
                 element.setAttribute("id", deadline.id());
                 element.setAttribute("title", deadline.title());
+                element.setAttribute("taskCategory", deadline.taskCategory().name());
+                if (deadline.taskCategory() == PlannerModel.TaskCategory.ASSIGNMENT) {
+                    element.setAttribute("courseTitle", deadline.courseTitle());
+                }
                 element.setAttribute("date", deadline.date().toString());
                 if (!deadline.date().equals(deadline.plannerDate())) {
                     element.setAttribute("plannerDate", deadline.plannerDate().toString());

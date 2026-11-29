@@ -24,6 +24,7 @@ public final class MiniFolderPopup extends JDialog {
         getRootPane().registerKeyboardAction(e->dispose(),KeyStroke.getKeyStroke("ESCAPE"),JComponent.WHEN_IN_FOCUSED_WINDOW);
     }
     public boolean isWorking() { return browser.isWorking(); }
+    public boolean refreshAfterCleanup(){return browser.refreshAfterCleanup();}
     public void startAt(Path folder) throws java.io.IOException { browser.startAt(folder); }
     public void showBeside(JComponent anchor) { showAt(anchor, new Point(anchor.getWidth(), 0)); }
     public void showAt(JComponent anchor, Point localPoint) {

@@ -122,10 +122,36 @@ public final class SemesterModelTest {
             var edited=s.prepare(a,"Changed","w1",LocalTime.of(9,30),LocalTime.of(10,0),Category.CLASS,EnumSet.of(DayOfWeek.MONDAY,DayOfWeek.WEDNESDAY),"");s.apply(a,edited);
             ok(m.events().size()==2&&m.events().stream().allMatch(e->SPRING.equals(e.semester()))&&m.occurrences(MONDAY).get(0).canceled(),"edit lost grouping/term/exception");
         });
-        test("service-selected-semester-filters-courses-but-keeps-personal-events",()->{
+        test("service-semester-default-keeps-all-dated-and-unassigned-events-visible",()->{
             PlannerModel m=model();m.putEvent(event("a",SPRING));m.putEvent(event("legacy",null));m.putEvent(new Event("personal","meet","w1",LocalTime.of(12,0),LocalTime.of(13,0),Category.OTHER,DayOfWeek.MONDAY,null,""));
             TimetableService s=new TimetableService(m);s.weekOf(MONDAY);s.semester(SPRING);
-            ok(s.occurrences(DayOfWeek.MONDAY).size()==2,"filter wrong");s.semester(null);ok(s.occurrences(DayOfWeek.MONDAY).size()==3,"all semesters wrong");
+            ok(s.occurrences(DayOfWeek.MONDAY).size()==3,"default semester hid other events");s.semester(null);ok(s.occurrences(DayOfWeek.MONDAY).size()==3,"clearing registration default changed calendar");
+        });
+        test("spring-default-does-not-hide-fall-after-september-navigation",()->{
+            PlannerModel m=model();m.putEvent(event("spring",SPRING));m.putEvent(event("fall",FALL));TimetableService s=new TimetableService(m);s.semester(SPRING);s.weekOf(MONDAY);
+            ok(s.visibleEvents().stream().map(Event::id).toList().equals(List.of("spring")),"spring calendar wrong");
+            s.weekOf(LocalDate.of(2027,9,6));ok(s.visibleEvents().stream().map(Event::id).toList().equals(List.of("fall")),"spring selection hides fall");
+        });
+        test("week-crossing-semester-start-shows-later-days-of-new-semester",()->{
+            PlannerModel m=model();m.putEvent(new Event("fall-wed","Fall","w1",LocalTime.of(9,0),LocalTime.of(10,0),Category.CLASS,DayOfWeek.WEDNESDAY,null,"","","",FALL));
+            TimetableService s=new TimetableService(m);s.semester(SPRING);s.weekOf(LocalDate.of(2027,8,29));
+            ok(s.occurrences(DayOfWeek.SUNDAY).isEmpty()&&s.occurrences(DayOfWeek.WEDNESDAY).size()==1,"selected date outside term hid the whole week");
+        });
+        test("overlapping-semesters-share-one-calendar",()->{
+            PlannerModel m=model();Semester extra=new Semester("extra","계절 수업",MONDAY,MONDAY.plusDays(10));m.putEvent(event("spring",SPRING));m.putEvent(event("extra",extra));TimetableService s=new TimetableService(m);s.semester(SPRING);s.weekOf(MONDAY);
+            ok(s.visibleEvents().stream().map(Event::id).collect(java.util.stream.Collectors.toSet()).equals(Set.of("spring","extra")),"overlapping semesters filtered");
+        });
+        test("break-and-next-year-keep-only-unbounded-personal-and-unassigned-events",()->{
+            PlannerModel m=model();m.putEvent(event("spring",SPRING));m.putEvent(event("fall",FALL));m.putEvent(event("unassigned",null));m.putEvent(new Event("personal","meet","w1",LocalTime.of(12,0),LocalTime.of(13,0),Category.OTHER,DayOfWeek.MONDAY,null,""));TimetableService s=new TimetableService(m);s.semester(SPRING);
+            for(LocalDate date:List.of(LocalDate.of(2027,7,5),LocalDate.of(2028,1,3))){s.weekOf(date);ok(s.visibleEvents().stream().map(Event::id).collect(java.util.stream.Collectors.toSet()).equals(Set.of("unassigned","personal")),"bounded courses leaked outside their period");}
+        });
+        test("one-off-class-stays-on-its-date-regardless-of-semester-default",()->{
+            PlannerModel m=model();LocalDate date=LocalDate.of(2027,9,6);m.putEvent(new Event("extra-class","보강","w1",LocalTime.of(9,0),LocalTime.of(10,0),Category.CLASS,null,date,"","","",SPRING));TimetableService s=new TimetableService(m);s.semester(FALL);s.weekOf(date);
+            ok(s.visibleEvents().size()==1&&s.visibleEvents().get(0).id().equals("extra-class"),"one-off class filtered by academic label");s.weekOf(date.plusWeeks(1));ok(s.visibleEvents().isEmpty(),"one-off class repeated");
+        });
+        test("unified-calendar-survives-xml-and-viewing-does-not-mutate-schedules",()->{
+            PlannerModel m=model();m.putEvent(event("spring",SPRING));m.putEvent(event("fall",FALL));m=roundtrip(m,"unified-calendar");var before=m.events();var terms=m.semesters();TimetableService s=new TimetableService(m);s.semester(SPRING);s.weekOf(LocalDate.of(2027,9,6));
+            ok(s.visibleEvents().get(0).id().equals("fall")&&m.events().equals(before)&&m.semesters().equals(terms),"calendar viewing changed stored semester data");
         });
         test("shared-export-keeps-semester-definitions",()->{
             PlannerModel m=model();m.putEvent(event("a",SPRING));Path file=temporary.resolve("shared.xml");PlannerStore.saveSharedSchedule(file,m);

@@ -72,21 +72,18 @@ public final class SemesterManagerDialog extends JDialog {
         browser.add(add, BorderLayout.SOUTH);
         JPanel center = Theme.transparent(new BorderLayout(16, 0));
         center.add(browser, BorderLayout.WEST);
-        JPanel fields = Theme.transparent(new GridBagLayout());
-        GridBagConstraints row = new GridBagConstraints();
-        row.gridx = 0; row.gridy = 0; row.weightx = 1; row.fill = GridBagConstraints.HORIZONTAL;
-        row.insets = new Insets(0, 0, 8, 0);
+        Theme.Form fields = new Theme.Form(0, 4, 8);
         Theme.field(name);
         name.setName("semester-name"); start.setName("semester-start"); end.setName("semester-end");
         name.setToolTipText("예: 2027년 1학기, 여름 계절학기");
-        fields.add(field("학기 이름", name), row); row.gridy++;
-        fields.add(field("시작일", start), row); row.gridy++;
-        fields.add(field("종료일", end), row); row.gridy++;
+        fields.field("학기 이름", name, Theme.INK);
+        fields.field("시작일", start, Theme.INK);
+        fields.field("종료일", end, Theme.INK);
         assign.setOpaque(false);
         assign.setName("semester-assign-unassigned");
         assign.setFont(Theme.font(12, Font.PLAIN));
         assign.setToolTipText("아래 목록의 반복 수업을 모두 이 학기에 연결합니다.");
-        fields.add(assign, row); row.gridy++;
+        fields.row(assign);
         targets.setName("semester-unassigned-targets");targets.setFont(Theme.font(12,Font.PLAIN));
         targets.putClientProperty("html.disable",true);targets.setVisibleRowCount(3);targets.setFixedCellHeight(24);
         targets.setCellRenderer(new DefaultListCellRenderer(){
@@ -97,8 +94,8 @@ public final class SemesterManagerDialog extends JDialog {
         });
         targets.setBorder(BorderFactory.createEmptyBorder(4,8,4,8));
         targets.getAccessibleContext().setAccessibleName("연결될 미지정 반복 수업");
-        targetPreview.setPreferredSize(new Dimension(0,88));fields.add(targetPreview,row);row.gridy++;
-        fields.add(Theme.label("기간은 실제 학사 일정에 맞게 입력하세요.", 12, Theme.MUTED), row);
+        targetPreview.setPreferredSize(new Dimension(0,88));fields.row(targetPreview);
+        fields.row(Theme.label("기간은 실제 학사 일정에 맞게 입력하세요.", 12, Theme.MUTED));
         JPanel form = Theme.transparent(new BorderLayout());form.add(fields,BorderLayout.NORTH);
         center.add(Theme.scroll(form), BorderLayout.CENTER);
         content.add(center, BorderLayout.CENTER);
@@ -113,13 +110,6 @@ public final class SemesterManagerDialog extends JDialog {
         getRootPane().registerKeyboardAction(e -> dispose(), KeyStroke.getKeyStroke("ESCAPE"), JComponent.WHEN_IN_FOCUSED_WINDOW);
         setSize(760, 584); setMinimumSize(new Dimension(640, 460)); setLocationRelativeTo(owner);
         reload(preferred);
-    }
-
-    private static JPanel field(String text, JComponent input) {
-        JPanel panel = Theme.transparent(new BorderLayout(0, 4));
-        JLabel label = Theme.label(text, 12, Theme.INK); label.setLabelFor(input);
-        input.getAccessibleContext().setAccessibleName(text);
-        panel.add(label, BorderLayout.NORTH); panel.add(input, BorderLayout.CENTER); return panel;
     }
 
     private void reload(Semester selected) {

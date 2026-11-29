@@ -74,7 +74,10 @@ public final class FolderModule implements AutoCloseable {
 
     public void syncSchedules()throws IOException {
         if(isBusy())throw new IOException("파일 작업이 끝난 뒤 일정을 저장해 주세요.");
-        if(scheduleSync.sync()) { controller.scheduleChanged(); refreshRecent(); }
+        var result=scheduleSync.synchronize();
+        if(result.locationsChanged())controller.scheduleChanged();
+        else if(result.emptyFoldersRemoved())controller.emptyFoldersRemoved();
+        if(result.changed())refreshRecent();
     }
 
     public FolderBrowserPanel openCourseInline(Component owner, PlannerModel.Event event) {

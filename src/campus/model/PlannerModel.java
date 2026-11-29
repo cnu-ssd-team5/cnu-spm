@@ -138,9 +138,18 @@ public final class PlannerModel {
         @Override public String toString() { return label; }
     }
 
+    public enum TaskCategory {
+        ASSIGNMENT("과제"), TODO("할일");
+
+        private final String label;
+        TaskCategory(String label) { this.label = label; }
+        @Override public String toString() { return label; }
+    }
+
     public record Deadline(String id, String title, LocalDate date, String note,
                            boolean completed, LocalDate completedOn, TaskPriority priority,
-                           LocalDate plannerDate, boolean deadlineLinked) {
+                           LocalDate plannerDate, boolean deadlineLinked,
+                           TaskCategory taskCategory, String courseTitle) {
         public Deadline {
             id = requiredText(id, "마감 일정 ID");
             title = requiredText(title, "마감 일정 이름");
@@ -149,7 +158,19 @@ public final class PlannerModel {
             if (!deadlineLinked) date = plannerDate;
             note = Objects.requireNonNullElse(note, "");
             priority = Objects.requireNonNullElse(priority, TaskPriority.NORMAL);
+            taskCategory = Objects.requireNonNullElse(taskCategory, TaskCategory.TODO);
+            courseTitle = taskCategory == TaskCategory.ASSIGNMENT ? requiredText(courseTitle, "과제 과목") : "";
             if (!completed) completedOn = null;
+        }
+
+        /** 과목명은 선택 당시 이름을 보관하고, 편집할 원문 제목과 구분한다. */
+        public String displayTitle() {
+            return taskCategory == TaskCategory.ASSIGNMENT ? "[" + courseTitle + "] " + title : title;
+        }
+
+        public Deadline(String id, String title, LocalDate date, String note, boolean completed,
+                        LocalDate completedOn, TaskPriority priority, LocalDate plannerDate, boolean deadlineLinked) {
+            this(id, title, date, note, completed, completedOn, priority, plannerDate, deadlineLinked, TaskCategory.TODO, "");
         }
 
         public Deadline(String id, String title, LocalDate date, String note, boolean completed,
@@ -193,6 +214,14 @@ public final class PlannerModel {
 
     public synchronized Semester semesterFor(LocalDate date) {
         return semesters().stream().filter(term -> term.contains(date)).findFirst().orElse(null);
+    }
+
+    /** 선택 날짜의 학기에 등록된 과목명. 요일별 수업과 통합 여부에 관계없이 한 번만 표시한다. */
+    public synchronized List<String> taskCourseTitles(LocalDate date) {
+        Semester term = semesterFor(Objects.requireNonNull(date, "과목 기준 날짜"));
+        if (term == null) return List.of();
+        return events.values().stream().filter(event -> event.category() == Category.CLASS && term.equals(event.semester()))
+                .map(Event::title).distinct().sorted().toList();
     }
 
     public synchronized void putSemester(Semester semester) {
@@ -455,7 +484,7 @@ public final class PlannerModel {
 
     public synchronized List<Deadline> deadlines() {
         return deadlines.values().stream().filter(Deadline::deadlineLinked).sorted(Comparator.comparing(Deadline::date)
-                .thenComparing(Deadline::completed).thenComparing(Deadline::title)
+                .thenComparing(Deadline::completed).thenComparing(Deadline::displayTitle)
                 .thenComparing(Deadline::id)).toList();
     }
 
@@ -488,7 +517,7 @@ public final class PlannerModel {
         boolean completed = !deadline.completed();
         deadlines.put(deadline.id(), new Deadline(deadline.id(), deadline.title(), deadline.date(),
                 deadline.note(), completed, completed ? PlannerTime.today() : null, deadline.priority(),
-                deadline.plannerDate(), deadline.deadlineLinked()));
+                deadline.plannerDate(), deadline.deadlineLinked(), deadline.taskCategory(), deadline.courseTitle()));
     }
 
     /** Merge a shared planner without replacing existing personal records. */
@@ -673,7 +702,7 @@ public final class PlannerModel {
     private static Deadline copyDeadline(Deadline deadline, String id) {
         return new Deadline(id, deadline.title(), deadline.date(), deadline.note(),
                 deadline.completed(), deadline.completedOn(), deadline.priority(),
-                deadline.plannerDate(), deadline.deadlineLinked());
+                deadline.plannerDate(), deadline.deadlineLinked(), deadline.taskCategory(), deadline.courseTitle());
     }
 
     synchronized Set<Cancellation> cancellations() {

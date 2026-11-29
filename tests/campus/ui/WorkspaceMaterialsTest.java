@@ -22,6 +22,7 @@ public final class WorkspaceMaterialsTest {
  static void test(String n,Checked c){try{c.run();passed++;System.out.println("PASS "+n);}catch(Throwable e){failed++;System.out.println("FAIL "+n);e.printStackTrace(System.out);}}
  static void ok(boolean b,String m){if(!b)throw new AssertionError(m);}
  static Object f(Object o,String n)throws Exception{return ScheduleEntryWhiteBoxTest.field(o,n);}
+ static JCheckBox checkbox(Container parent,String name){return ScheduleEntryWhiteBoxTest.components(parent,JCheckBox.class).stream().filter(box->name.equals(box.getName())).findFirst().orElseThrow();}
  public static void main(String[]args)throws Exception{
   CampusMap map=CampusMap.load(Path.of(args[0]));var building=map.buildings().stream().filter(b->!b.name().replace(" ","").startsWith("이름없는")).findFirst().orElseThrow();
   Path temp=Files.createTempDirectory("cnu-workspace-");String old=System.getProperty("campus.home");System.setProperty("campus.home",temp.toString());
@@ -119,13 +120,13 @@ public final class WorkspaceMaterialsTest {
       model.putDeadline(new Deadline("daily-future","다른 날짜",date.plusDays(1),"",false));
       DailyPlannerPanel panel=(DailyPlannerPanel)f(host,"dailyPlanner");
       openPlanner.invoke(host,date);
-      var tasks=ScheduleEntryWhiteBoxTest.components(panel,JCheckBox.class).stream().filter(b->b.getName()!=null).toList();
+      var tasks=ScheduleEntryWhiteBoxTest.components(panel,JCheckBox.class).stream().filter(b->b.getName()!=null&&b.getName().startsWith("daily-task:")).toList();
       ok(tasks.stream().map(JCheckBox::getName).toList().equals(List.of("daily-task:daily-low","daily-task:daily-high")),
               "checklist did not preserve insertion order or date scope");
       JTextArea memo=(JTextArea)f(panel,"memo");
       memo.setText("오늘 메모");
       tasks.get(1).doClick(0);
-      ok(ScheduleEntryWhiteBoxTest.components(panel,JCheckBox.class).get(1).isSelected(),"completion moved the task");
+      ok(checkbox(panel,"daily-task:daily-high").isSelected(),"completion moved the task");
       openPlanner.invoke(host,date.plusDays(1));
       ok(date.plusDays(1).equals(f(host,"plannerDate")),"planner navigation skipped; busy="+folders.isBusy()+", actual="+f(host,"plannerDate")+", target="+date.plusDays(1)+", view="+f(host,"activeView"));
       ok(memo.getText().isEmpty(),"previous note leaked to next day; panel="+f(panel,"date")+", nextModel="+model.dayNote(date.plusDays(1))+", text="+memo.getText());
@@ -135,6 +136,32 @@ public final class WorkspaceMaterialsTest {
       Deadline completed=saved.plannerTasks(date).stream().filter(d->d.id().equals("daily-high")).findFirst().orElseThrow();
       ok(completed.completed() && completed.priority()==TaskPriority.HIGH && saved.dayNote(date).equals("오늘 메모"),
               "completion, priority or note did not survive save/reopen");
+     });
+     test("completed-task-filter-is-shared-between-sidebar-and-planner-without-saving",()->{
+      DailyPlannerPanel planner=(DailyPlannerPanel)f(host,"dailyPlanner");SchedulePanel sidebar=(SchedulePanel)f(host,"daily");
+      host.setCompletedTasksVisible(false);byte[] state=Files.readAllBytes(temp.resolve("data/state.xml"));
+      checkbox(sidebar.panel,"show-completed-tasks").doClick(0);
+      ok(checkbox(planner,"show-completed-deadlines").isSelected(),"sidebar filter did not update planner");
+      checkbox(planner,"show-completed-deadlines").doClick(0);
+      ok(!checkbox(sidebar.panel,"show-completed-tasks").isSelected(),"planner filter did not update sidebar");
+      ok(Arrays.equals(state,Files.readAllBytes(temp.resolve("data/state.xml"))),"visibility switch rewrote saved data");
+     });
+     test("completed-deadline-can-be-restored-and-unchecked-through-real-sidebar",()->{
+      LocalDate date=PlannerTime.today();DailyPlannerPanel planner=(DailyPlannerPanel)f(host,"dailyPlanner");SchedulePanel sidebar=(SchedulePanel)f(host,"daily");
+      model.putDeadline(new Deadline("visibility","완료 보기 확인",date.plusDays(8),"메모",false,null,TaskPriority.HIGH,date.plusDays(6),true,TaskCategory.ASSIGNMENT,course.title()));
+      var openPlanner=MainFrame.class.getDeclaredMethod("openPlanner",LocalDate.class);openPlanner.setAccessible(true);openPlanner.invoke(host,date);
+      checkbox(sidebar.panel,"summary-task:visibility").doClick(0);
+      ok(ScheduleEntryWhiteBoxTest.components(sidebar.panel,JCheckBox.class).stream().noneMatch(box->"summary-task:visibility".equals(box.getName()))
+              &&ScheduleEntryWhiteBoxTest.components(planner,JButton.class).stream().noneMatch(button->"deadline:visibility".equals(button.getName())),"completed row not hidden in both views");
+      checkbox(sidebar.panel,"show-completed-tasks").doClick(0);
+      ok(checkbox(sidebar.panel,"summary-task:visibility").isSelected()&&checkbox(planner,"show-completed-deadlines").isSelected(),"completed row not restored");
+      host.setSize(1576,968);host.addNotify();host.validate();
+      var image=new java.awt.image.BufferedImage(host.getContentPane().getWidth(),host.getContentPane().getHeight(),java.awt.image.BufferedImage.TYPE_INT_RGB);
+      Graphics2D graphics=image.createGraphics();host.getContentPane().printAll(graphics);graphics.dispose();
+      javax.imageio.ImageIO.write(image,"png",Path.of(args[1]).toAbsolutePath().getParent().resolve("completed-task-visibility.png").toFile());
+      checkbox(sidebar.panel,"summary-task:visibility").doClick(0);host.setCompletedTasksVisible(false);
+      Deadline saved=PlannerStore.load(temp.resolve("data/state.xml")).deadlines().stream().filter(task->task.id().equals("visibility")).findFirst().orElseThrow();
+      ok(!saved.completed()&&saved.courseTitle().equals(course.title())&&checkbox(sidebar.panel,"summary-task:visibility").getText().startsWith("["+course.title()+"]"),"unchecking lost task data or left task hidden");
      });
     }catch(Exception e){failed++;e.printStackTrace(System.out);}finally{if(frame!=null){try{((FolderModule)f(frame,"folders")).close();}catch(Exception e){failed++;}frame.dispose();MainFrame disposed=frame;test("main-dispose-stops-clock-and-reminder-timers",()->{ok(!((javax.swing.Timer)f(disposed,"reminderTimer")).isRunning(),"reminder timer leaked");Object tools=f(disposed,"timeTools");ok(!((javax.swing.Timer)f(tools,"ticker")).isRunning(),"clock ticker leaked");});}}
    });

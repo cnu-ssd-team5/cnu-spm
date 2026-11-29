@@ -43,6 +43,12 @@ public final class CalendarDeadlineTest {
         return all(planner, JButton.class).stream()
                 .filter(button -> button.getName() != null && button.getName().startsWith("deadline:")).toList();
     }
+    static JCheckBox completedSwitch(Container root, String name) {
+        return all(root, JCheckBox.class).stream().filter(box -> name.equals(box.getName())).findFirst().orElseThrow();
+    }
+    static List<JCheckBox> summaryTasks(SchedulePanel panel) {
+        return all(panel.panel, JCheckBox.class).stream().filter(box -> box.getName() != null && box.getName().startsWith("summary-task:")).toList();
+    }
     public static void main(String[]args)throws Exception{
         CampusMap map=CampusMap.load(Path.of(args[0]));LocalDate today=PlannerTime.today();
         SwingUtilities.invokeAndWait(()->{
@@ -146,13 +152,13 @@ public final class CalendarDeadlineTest {
                 ok(all(sidebar.panel, JCheckBox.class).stream().anyMatch(item -> "summary-task:item".equals(item.getName()))
                         && deadlineCards(planner).size()==1,"sidebar summary or full planner editor missing");
             });
-            test("linked-deadline-visible-from-planner-day-through-due-date", () -> {
+            test("linked-deadline-visible-on-every-day-through-due-date", () -> {
                 LocalDate due = today.plusDays(3);
                 PlannerModel model = new PlannerModel();
                 model.putDeadline(new Deadline("item", "과제", due, "", false, null, TaskPriority.NORMAL, today, true));
                 DailyPlannerPanel planner = new DailyPlannerPanel(null, model);
                 planner.refresh(today.minusDays(1));
-                ok(deadlineCards(planner).isEmpty(), "deadline shown before its planner day");
+                ok(deadlineCards(planner).get(0).getText().contains("D-4"), "upcoming deadline hidden before its planner day");
                 planner.refresh(today);
                 ok(deadlineCards(planner).get(0).getText().contains("D-3"), "deadline missing on its planner day");
                 planner.refresh(due.minusDays(1));
@@ -202,7 +208,7 @@ public final class CalendarDeadlineTest {
                 ok(labels.contains("23:00 – 24:00") && labels.stream().noneMatch(text -> text.contains("23:59")),
                         "midnight end shown as " + labels);
             });
-            test("completed-deadline-keeps-its-due-day-status-only", () -> {
+            test("completed-deadline-is-shown-only-when-filter-is-enabled", () -> {
                 LocalDate due = today.plusDays(1);
                 PlannerModel model = new PlannerModel();
                 model.putDeadline(new Deadline("item", "완료 확인", due, "", false, null, TaskPriority.NORMAL, today, true));
@@ -213,9 +219,78 @@ public final class CalendarDeadlineTest {
                 planner.refresh(today);
                 ok(deadlineCards(planner).isEmpty(), "completed item remains pending");
                 planner.refresh(due);
-                ok(deadlineCards(planner).get(0).getText().contains("완료"), "completed due-day status lost");
+                ok(deadlineCards(planner).isEmpty(), "due date bypassed completion filter");
+                completedSwitch(planner, "show-completed-deadlines").doClick(0);
+                ok(deadlineCards(planner).get(0).getText().contains("완료"), "completed item not restored by filter");
+                planner.refresh(today);
+                ok(deadlineCards(planner).size() == 1, "completed item visible only on its due date");
                 planner.refresh(due.plusDays(1));
                 ok(deadlineCards(planner).isEmpty(), "completed item remains after due date");
+            });
+            test("upcoming-deadlines-cross-weeks-months-and-registration-date-in-both-views", () -> {
+                LocalDate due = LocalDate.of(2028, 1, 12), registered = due.minusDays(2);
+                PlannerModel model = new PlannerModel();
+                model.putDeadline(new Deadline("future", "다음 학기 과제", due, "", false, null, TaskPriority.NORMAL, registered, true));
+                DailyPlannerPanel planner = new DailyPlannerPanel(null, model); SchedulePanel sidebar = new SchedulePanel(null, map, model);
+                for (LocalDate date : List.of(due.minusMonths(2), due.minusWeeks(3), registered.minusDays(1), due)) {
+                    planner.refresh(date); sidebar.refresh(date, List.of(), List.of());
+                    ok(deadlineCards(planner).size() == 1 && summaryTasks(sidebar).size() == 1, "upcoming task hidden on " + date);
+                }
+                planner.refresh(due.plusDays(1)); sidebar.refresh(due.plusDays(1), List.of(), List.of());
+                ok(deadlineCards(planner).isEmpty() && summaryTasks(sidebar).isEmpty(), "expired task remains visible");
+            });
+            test("sidebar-completed-checkbox-hides-and-restores-both-task-categories", () -> {
+                PlannerModel model = new PlannerModel();
+                model.putDeadline(new Deadline("assignment", "제출", today.plusDays(2), "", true, today, TaskPriority.NORMAL,
+                        today, true, TaskCategory.ASSIGNMENT, "통계학"));
+                model.putDeadline(deadline("todo", today.plusDays(1), true));
+                model.putDeadline(deadline("pending", today.plusDays(3), false));
+                SchedulePanel sidebar = new SchedulePanel(null, map, model); sidebar.refresh(today, List.of(), List.of());
+                ok(summaryTasks(sidebar).size() == 1, "completed tasks visible by default");
+                JCheckBox filter = completedSwitch(sidebar.panel, "show-completed-tasks"); filter.doClick(0);
+                ok(summaryTasks(sidebar).size() == 3 && summaryTasks(sidebar).stream().anyMatch(box -> box.getText().equals("[통계학] 제출")), "category or prefix lost after restoring completed tasks");
+                ok(all(sidebar.panel, JLabel.class).stream().anyMatch(label -> "완료".equals(label.getText())), "completed row has no status");
+                filter.doClick(0); ok(summaryTasks(sidebar).size() == 1, "completed tasks not hidden again");
+            });
+            test("unfinished-tasks-remain-before-completed-tasks-with-accurate-count", () -> {
+                PlannerModel model = new PlannerModel(); model.putDeadline(deadline("done", today, true)); model.putDeadline(deadline("pending", today.plusDays(3), false));
+                DailyPlannerPanel planner = new DailyPlannerPanel(null, model); planner.refresh(today); completedSwitch(planner, "show-completed-deadlines").doClick(0);
+                ok(deadlineCards(planner).stream().map(JButton::getName).toList().equals(List.of("deadline:pending", "deadline:done")), "completed row placed before pending task");
+                ok(all(planner, JLabel.class).stream().anyMatch(label -> "미완료 1개".equals(label.getText())), "filter changed pending count");
+            });
+            test("completion-filter-survives-date-and-profile-context-changes", () -> {
+                PlannerModel first = new PlannerModel(), second = new PlannerModel(); first.putDeadline(deadline("first", today.plusDays(5), true)); second.putDeadline(deadline("second", today.plusDays(6), true));
+                DailyPlannerPanel planner = new DailyPlannerPanel(null, first); planner.setCompletedTasksVisible(true); planner.refresh(today);
+                SchedulePanel sidebar = new SchedulePanel(null, map, first); sidebar.setCompletedTasksVisible(true); sidebar.refresh(today, List.of(), List.of());
+                planner.refresh(today.minusWeeks(2)); sidebar.refresh(today.minusWeeks(2), List.of(), List.of());
+                ok(deadlineCards(planner).size() == 1 && summaryTasks(sidebar).size() == 1, "date navigation reset filter");
+                planner.setScheduleContext(second); sidebar.setScheduleContext(map, second); planner.refresh(today); sidebar.refresh(today, List.of(), List.of());
+                ok(deadlineCards(planner).get(0).getName().equals("deadline:second") && summaryTasks(sidebar).get(0).getName().equals("summary-task:second"), "context change retained old tasks or reset filter");
+            });
+            test("daily-checklist-stays-on-its-own-date-when-deadline-scope-expands", () -> {
+                PlannerModel model = new PlannerModel(); model.putDeadline(new Deadline("daily", "일일 체크", today, "", true, today, TaskPriority.NORMAL, today, false));
+                DailyPlannerPanel planner = new DailyPlannerPanel(null, model); planner.refresh(today);
+                ok(all(planner, JCheckBox.class).stream().anyMatch(box -> "daily-task:daily".equals(box.getName())), "deadline filter hid checklist in planner");
+                SchedulePanel sidebar = new SchedulePanel(null, map, model); sidebar.refresh(today, List.of(), List.of()); sidebar.setCompletedTasksVisible(true);
+                ok(summaryTasks(sidebar).size() == 1, "completed checklist cannot be restored in sidebar");
+                for (LocalDate date : List.of(today.minusDays(1), today.plusDays(1))) {
+                    planner.refresh(date); sidebar.refresh(date, List.of(), List.of());
+                    ok(summaryTasks(sidebar).isEmpty() && all(planner, JCheckBox.class).stream().noneMatch(box -> "daily-task:daily".equals(box.getName())), "checklist leaked to another date");
+                }
+            });
+            test("expired-deadline-never-leaks-through-original-planner-date", () -> {
+                PlannerModel model = new PlannerModel(); model.putDeadline(new Deadline("past", "지난 마감", today.minusDays(1), "", false, null, TaskPriority.NORMAL, today, true));
+                DailyPlannerPanel planner = new DailyPlannerPanel(null, model); planner.refresh(today); planner.setCompletedTasksVisible(true);
+                SchedulePanel sidebar = new SchedulePanel(null, map, model); sidebar.refresh(today, List.of(), List.of()); sidebar.setCompletedTasksVisible(true);
+                ok(deadlineCards(planner).isEmpty() && summaryTasks(sidebar).isEmpty(), "expired linked item treated as daily checklist");
+            });
+            test("show-hide-switch-only-changes-visibility-and-remains-usable-when-empty", () -> {
+                PlannerModel model = new PlannerModel(); model.putDeadline(deadline("done", today.plusDays(3), true)); var before = model.deadlines();
+                DailyPlannerPanel planner = new DailyPlannerPanel(null, model); planner.refresh(today);
+                SchedulePanel sidebar = new SchedulePanel(null, map, model); sidebar.refresh(today, List.of(), List.of());
+                ok(all(planner, JLabel.class).stream().anyMatch(label -> "모든 과제·할일을 완료했습니다.".equals(label.getText())), "all-complete state not explained");
+                for (int i = 0; i < 4; i++) { completedSwitch(planner, "show-completed-deadlines").doClick(0); completedSwitch(sidebar.panel, "show-completed-tasks").doClick(0); }
+                ok(model.deadlines().equals(before) && deadlineCards(planner).isEmpty() && summaryTasks(sidebar).isEmpty(), "visibility switch modified task data");
             });
         });
         System.out.println("CALENDAR DEADLINE RESULT: "+passed+" passed, "+failed+" failed");System.exit(failed==0?0:1);

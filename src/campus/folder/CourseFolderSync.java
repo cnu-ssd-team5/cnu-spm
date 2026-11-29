@@ -8,6 +8,9 @@ import java.util.regex.Pattern;
 
 /** 일정 ID와 학기/과목 위치를 기록한다. 강의 장소가 바뀌어도 자료 위치는 유지된다. */
 public final class CourseFolderSync {
+    public record SyncResult(boolean locationsChanged,boolean emptyFoldersRemoved) {
+        public boolean changed(){return locationsChanged||emptyFoldersRemoved;}
+    }
     private final FolderService service;
     private final CourseCatalog catalog;
     private final PlannerModel model;
@@ -33,6 +36,10 @@ public final class CourseFolderSync {
         return result;
     }
     public boolean sync()throws IOException {
+        return synchronize().changed();
+    }
+
+    public SyncResult synchronize()throws IOException {
         boolean migrated=migration.migrate();
         Properties next=current();
         boolean changed=!next.equals(previous);
@@ -66,14 +73,14 @@ public final class CourseFolderSync {
         }
         for (Path path : activeFolders) Files.createDirectories(service.checked(path));
         boolean cleaned = removeUnlinkedEmptyFolders(activeFolders);
-        if (!changed && Files.isRegularFile(state)) return migrated || cleaned;
+        if (!changed && Files.isRegularFile(state)) return new SyncResult(migrated,cleaned);
         Path temporary=Files.createTempFile(state.getParent(),"course-links-",".tmp");
         try {
             try(OutputStream out=Files.newOutputStream(temporary)){next.store(out,"Course folder locations");}
             Files.move(temporary,state,StandardCopyOption.REPLACE_EXISTING);
             previous=next;
         } finally {Files.deleteIfExists(temporary);}
-        return changed || migrated || cleaned;
+        return new SyncResult(changed||migrated,cleaned);
     }
     private boolean removeUnlinkedEmptyFolders(Set<Path> activeFolders) throws IOException {
         boolean cleaned = false;

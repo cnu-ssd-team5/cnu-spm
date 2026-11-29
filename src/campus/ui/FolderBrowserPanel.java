@@ -110,6 +110,12 @@ public final class FolderBrowserPanel extends JPanel {
     }
     public boolean isReleased() { return disposed; }
 
+    public boolean refreshAfterCleanup(){
+        if(disposed||!Files.isDirectory(building,LinkOption.NOFOLLOW_LINKS))return false;
+        back.removeIf(path->!Files.isDirectory(path));forward.removeIf(path->!Files.isDirectory(path));
+        reload();return true;
+    }
+
     public boolean isWorking() {
         return working;
     }

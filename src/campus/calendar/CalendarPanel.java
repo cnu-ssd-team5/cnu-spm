@@ -45,9 +45,7 @@ public final class CalendarPanel extends JPanel {
         setOpaque(false);
 
         JPanel top = Theme.transparent(new BorderLayout(0, 8));
-        JPanel heading = Theme.transparent(new BorderLayout(8, 0));
-        heading.add(Theme.heading("달력", 18), BorderLayout.WEST);
-        top.add(heading, BorderLayout.NORTH);
+        top.add(Theme.heading("달력", 18), BorderLayout.NORTH);
 
         JPanel navigation = Theme.transparent(new BorderLayout(8, 0));
         JPanel monthControls = Theme.transparent(new FlowLayout(FlowLayout.LEFT, 8, 0));
@@ -301,7 +299,7 @@ public final class CalendarPanel extends JPanel {
                     .append(Theme.html(occurrence.event().title()));
         }
         for (Deadline deadline : deadlines) {
-            detail.append("<br>").append(Theme.html(deadline.title())).append(" · ").append(status(deadline));
+            detail.append("<br>").append(Theme.html(deadline.displayTitle())).append(" · ").append(status(deadline));
         }
         detail.append("<br>더블클릭 또는 Enter로 플래너 열기");
         String tooltip = detail.append("</html>").toString();
@@ -310,7 +308,7 @@ public final class CalendarPanel extends JPanel {
         for (Deadline deadline : deadlines.stream().limit(visible).toList()) {
             JLabel item = Theme.label("", 11, deadline.completed() ? Theme.MUTED : DUE_COLOR);
             item.putClientProperty("html.disable", true);
-            item.setText(deadline.title());
+            item.setText(deadline.displayTitle());
             assignments.add(item);
         }
         if (deadlines.size() > visible && assignments.getComponentCount() < 2) {

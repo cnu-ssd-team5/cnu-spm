@@ -15,8 +15,6 @@ import java.util.*;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
 
 /** 선택한 주의 일정 보기 및 일회성/여러 요일 반복 일정 편집. */
 public final class TimetablePanel extends JPanel {
@@ -29,7 +27,8 @@ public final class TimetablePanel extends JPanel {
     private final JLabel period = Theme.heading("주간 시간표", 17);
     private final JComboBox<Object> semesterBox = new JComboBox<>();
     private final Predicate<LocalDate> navigate;
-    private Semester selectedSemester;
+    private final campus.places.PlaceSearchService placeSearch;
+    private Semester currentSemester;
     private LocalDate selectedDate = campus.calendar.PlannerTime.today();
     private boolean updatingSemesters;
 
@@ -43,29 +42,35 @@ public final class TimetablePanel extends JPanel {
 
     public TimetablePanel(CampusMap map, PlannerModel model, BooleanSupplier save, Predicate<LocalDate> navigate,
                           Predicate<LocalDate> selectDay) {
+        this(map,model,save,navigate,selectDay,new campus.places.PlaceSearchService(map,model));
+    }
+
+    public TimetablePanel(CampusMap map, PlannerModel model, BooleanSupplier save, Predicate<LocalDate> navigate,
+                          Predicate<LocalDate> selectDay,campus.places.PlaceSearchService placeSearch) {
         super(new BorderLayout());
         setOpaque(false);
         this.map = map;
         this.model = model;
+        this.placeSearch=placeSearch;
         this.service = new TimetableService(model);
         this.save = save;
         this.navigate = navigate == null ? date -> { refresh(date); return true; } : navigate;
-        selectedSemester = model.semesterFor(selectedDate);
         grid = new WeekGrid(service, map, this::edit, save,selectDay==null?this.navigate:selectDay);
         JPanel header = Theme.transparent(new BorderLayout(8, 0));
         header.setBorder(BorderFactory.createEmptyBorder(0, 0, 8, 0));
         header.add(period, BorderLayout.CENTER);
         configureSemesterBox(semesterBox, "timetable-semester");
+        semesterBox.getAccessibleContext().setAccessibleName("학기로 이동");
         semesterBox.addActionListener(e -> {
             if (!updatingSemesters) chooseSemester(semesterBox.getSelectedItem() instanceof Semester term ? term : null);
         });
         JButton settings=settingsButton("timetable-semester-settings", () -> {
-            Semester chosen = SemesterManagerDialog.open(this, this.model, this.save, selectedDate, selectedSemester);
+            Semester chosen = SemesterManagerDialog.open(this, this.model, this.save, selectedDate, currentSemester);
             if (chosen != null) chooseSemester(chosen); else refresh(selectedDate);
         });
         JPanel controls=Theme.transparent(new BorderLayout(8,0));
         JButton merge=Theme.quietButton("시간표 통합","주간시간표",()->{
-            CourseMergeDialog dialog=new CourseMergeDialog(SwingUtilities.getWindowAncestor(this),this.model,this.map,this.save,selectedSemester);
+            CourseMergeDialog dialog=new CourseMergeDialog(SwingUtilities.getWindowAncestor(this),this.model,this.map,this.save,null);
             dialog.setVisible(true);refresh(selectedDate);
         });
         merge.setName("timetable-merge-courses");merge.setToolTipText("같은 과목의 수업 시간을 하나로 연결");
@@ -80,12 +85,14 @@ public final class TimetablePanel extends JPanel {
     public void setScheduleContext(CampusMap map, PlannerModel model) {
         this.map = map;
         this.model = model;
+        placeSearch.setContext(map,model);
 
         service.setModel(model);
-        selectedSemester = model.semesterFor(selectedDate);
         refreshSemesters();
         grid.setScheduleContext(map);
     }
+
+    public void setEventSelection(java.util.function.Consumer<Event> listener){grid.setEventSelection(listener);}
 
     public void refresh(LocalDate date) { refresh(date, 8); }
 
@@ -120,23 +127,20 @@ public final class TimetablePanel extends JPanel {
     }
 
     private void refreshSemesters() {
-        if (selectedSemester != null) selectedSemester = model.semester(selectedSemester.id());
-        service.semester(selectedSemester);
+        currentSemester=model.semesterFor(selectedDate);
+        service.semester(currentSemester);
         updatingSemesters = true;
         try {
-            semesterBox.removeAllItems(); semesterBox.addItem("전체 학기");
+            semesterBox.removeAllItems(); semesterBox.addItem("학기로 이동");
             model.semesters().forEach(semesterBox::addItem);
-            semesterBox.setSelectedItem(selectedSemester == null ? "전체 학기" : selectedSemester);
+            semesterBox.setSelectedItem(currentSemester == null ? "학기로 이동" : currentSemester);
         } finally { updatingSemesters = false; }
-        semesterBox.setToolTipText(selectedSemester == null ? "학기 선택 · 옆 설정에서 추가·수정·삭제"
-                : selectedSemester.name() + " · " + selectedSemester.start() + " ~ " + selectedSemester.end());
+        semesterBox.setToolTipText("모든 학기의 일정을 날짜별로 표시합니다. 학기를 고르면 시작일로 이동합니다."
+                +(currentSemester==null?"":" · 현재 "+currentSemester.name()));
     }
 
     private void chooseSemester(Semester semester) {
-        Semester previous = selectedSemester;
-        selectedSemester = semester;
-        LocalDate target = semester == null || semester.contains(selectedDate) ? selectedDate : semester.start();
-        if (!target.equals(selectedDate) && !navigate.test(target)) selectedSemester = previous;
+        if(semester!=null&&!semester.start().equals(selectedDate))navigate.test(semester.start());
         refresh(selectedDate);
     }
 
@@ -185,15 +189,16 @@ public final class TimetablePanel extends JPanel {
             start.setTime(original == null ? from : original.start());
             end.setTime(original == null ? until : original.end());
             JTextField query = new JTextField();
+            query.setName("event-place-search");
             places = new PlacePicker(map, model, query, original == null ? initialPlace : map.building(original.buildingId()),
-                    original == null ? "" : original.customPlace());
+                    original == null ? "" : original.customPlace(),placeSearch);
             category.setEditable(true);
             category.getAccessibleContext().setAccessibleName("일정 종류");
             if (original != null)
                 category.setSelectedItem(original.customCategory().isEmpty() ? original.category() : original.customCategory());
             configureSemesterBox(semesters, "event-semester");
-            Semester suggested = selectedSemester != null && selectedSemester.contains(service.dateFor(day))
-                    ? selectedSemester : model.semesterFor(service.dateFor(day));
+            Semester suggested = currentSemester != null && currentSemester.contains(service.dateFor(day))
+                    ? currentSemester : model.semesterFor(service.dateFor(day));
             reloadSemesters(original != null && original.category() == Category.CLASS ? original.semester() : suggested);
             note = new JTextArea(original == null ? "" : original.note(), 3, 25);
             note.setLineWrap(true);
@@ -241,11 +246,7 @@ public final class TimetablePanel extends JPanel {
             semesters.setToolTipText("반복 수업은 학기 기간에만 표시됩니다. 일회성 수업은 지정 날짜와 학기별 자료 분류를 사용합니다.");
             semesterFields.add(semesterControls, BorderLayout.CENTER);
             category.addActionListener(e -> updateSemesterVisibility());
-            ((JTextField)category.getEditor().getEditorComponent()).getDocument().addDocumentListener(new DocumentListener() {
-                @Override public void insertUpdate(DocumentEvent e) { updateSemesterVisibility(); }
-                @Override public void removeUpdate(DocumentEvent e) { updateSemesterVisibility(); }
-                @Override public void changedUpdate(DocumentEvent e) { updateSemesterVisibility(); }
-            });
+            Theme.onTextChange((JTextField) category.getEditor().getEditorComponent(), this::updateSemesterVisibility);
             updateSemesterVisibility();
             JPanel times = Theme.transparent(new GridLayout(1, 2, 12, 0));
             times.add(start);
@@ -253,25 +254,22 @@ public final class TimetablePanel extends JPanel {
             JScrollPane memo = new JScrollPane(note);
             memo.setPreferredSize(new Dimension(0, 80));
             memo.setMinimumSize(new Dimension(0, 65));
-            JPanel fields = Theme.transparent(new GridBagLayout());
-            GridBagConstraints c = new GridBagConstraints();
-            c.gridx = 0; c.weightx = 1; c.fill = GridBagConstraints.HORIZONTAL;
-            int row = row(fields, c, 0, "일정 이름", title);
+            Theme.Form fields = new Theme.Form(8, 4, 4);
+            fields.field("일정 이름", title);
             campus.model.Course course=original==null?null:model.course(original.id());
             if(course!=null&&course.linked()){
                 JLabel linked=Theme.label("<html>통합 수업 · "+course.sessions().size()+"개 시간대<br>시간·장소는 선택한 시간대에, 과목명·학기·메모는 전체에 적용합니다.</html>",12,Theme.MUTED);
-                linked.setName("event-course-summary");c.gridy=row++;c.insets=new Insets(4,0,4,0);fields.add(linked,c);
+                linked.setName("event-course-summary");fields.row(linked, 4, 4);
             }
-            row = row(fields, c, row, "반복", mode);
-            row = row(fields, c, row, "날짜 (YYYY-MM-DD)", date);
-            row = row(fields, c, row, "반복 요일 · 여러 요일 선택", days);
-            row = row(fields, c, row, "시작 / 종료", times);
-            row = row(fields, c, row, "일정 종류 · 선택 또는 직접 입력", categoryField);
-            c.gridy = row++; c.insets = new Insets(0, 0, 4, 0);
-            fields.add(semesterFields, c);
-            row = row(fields, c, row, "건물 검색", query);
-            row = row(fields, c, row, "장소 · 선택 또는 직접 입력", places);
-            row(fields, c, row, "메모 · 강의실, 준비물, 모임 안내", memo);
+            fields.field("반복", mode);
+            fields.field("날짜 (YYYY-MM-DD)", date);
+            fields.field("반복 요일 · 여러 요일 선택", days);
+            fields.field("시작 / 종료", times);
+            fields.field("일정 종류 · 선택 또는 직접 입력", categoryField);
+            fields.row(semesterFields);
+            fields.field("건물 검색", query);
+            fields.field("장소 · 선택 또는 직접 입력", places);
+            fields.field("메모 · 강의실, 준비물, 모임 안내", memo);
             return fields;
         }
 
@@ -364,11 +362,4 @@ public final class TimetablePanel extends JPanel {
         }
     }
 
-    private static int row(JPanel panel, GridBagConstraints c, int row, String label, JComponent field) {
-        c.gridy = row++; c.insets = new Insets(8, 0, 4, 0);
-        panel.add(Theme.label(label, 12, Theme.MUTED), c);
-        c.gridy = row++; c.insets = new Insets(0, 0, 4, 0);
-        panel.add(field, c);
-        return row;
-    }
 }
