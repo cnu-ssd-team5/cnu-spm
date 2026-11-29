@@ -7,7 +7,6 @@ import campus.ui.*;
 import javax.swing.*;
 import java.awt.*;
 import java.awt.datatransfer.DataFlavor;
-import java.awt.event.*;
 import java.io.*;
 import java.nio.channels.*;
 import java.nio.file.*;
@@ -20,21 +19,15 @@ import java.util.function.Function;
 public final class FolderModule implements AutoCloseable {
     private final CampusMap map;
     private final CourseCatalog catalog;
-    private final PlannerModel model;
-    private CourseFolderSync scheduleSync;
+    private final CourseFolderSync scheduleSync;
     private final Path materialsRoot;
     private final BuildingFolderController controller;
     private final FileChannel channel;
     private final FileLock lock;
-    private final List<Runnable> updates = new ArrayList<>();
     private final List<Runnable> detachments = new ArrayList<>();
     private boolean closed;
     public FolderModule(Path dataDirectory, CampusMap map, PlannerModel model) throws IOException {
-        this(dataDirectory,map,model,null);
-    }
-    private FolderModule(Path dataDirectory,CampusMap map,PlannerModel model,Path legacyData)throws IOException {
         this.map = map;
-        this.model=model;
         materialsRoot=dataDirectory.resolve("materials");
         catalog = new CourseCatalog(map, model);
         Files.createDirectories(dataDirectory);
@@ -46,17 +39,13 @@ public final class FolderModule implements AutoCloseable {
         lock = acquired;
         try {
             FolderService service = new FolderService(materialsRoot);
-            java.util.Map<String,Path> legacy=new java.util.LinkedHashMap<>();
-            legacy.put("buildings",dataDirectory.resolve("buildings"));
-            if(legacyData!=null)legacy.put("legacy-folder",legacyData.resolve("buildings"));
-            scheduleSync=new CourseFolderSync(service,catalog,model,legacy);
+            scheduleSync=new CourseFolderSync(service,catalog,model);
             controller = new BuildingFolderController(service, catalog);
-            controller.setFolderChanged(this::refreshRecent);
         } catch (IOException | RuntimeException e) { lock.release(); channel.close(); throw e; }
     }
 
     public static FolderModule openProject(Path project,CampusMap map,PlannerModel model)throws IOException {
-        return new FolderModule(project.resolve("data"),map,model,project.resolve("Folder/data"));
+        return new FolderModule(project.resolve("data"),map,model);
     }
 
     private String key(Building building) {
@@ -77,12 +66,11 @@ public final class FolderModule implements AutoCloseable {
         var result=scheduleSync.synchronize();
         if(result.locationsChanged())controller.scheduleChanged();
         else if(result.emptyFoldersRemoved())controller.emptyFoldersRemoved();
-        if(result.changed())refreshRecent();
     }
 
     public FolderBrowserPanel openCourseInline(Component owner, PlannerModel.Event event) {
         if (isBusy() || closed) return null;
-        try { return controller.openInline(courseDirectory(event), this::refreshRecent); }
+        try { return controller.openInline(courseDirectory(event)); }
         catch (IOException ex) {
             JOptionPane.showMessageDialog(owner, ex.getMessage(), "과목 자료", JOptionPane.ERROR_MESSAGE);
             return null;
@@ -97,7 +85,7 @@ public final class FolderModule implements AutoCloseable {
         if(isBusy()||closed)return;
         try {
             Path path=catalog.prepareCourse(new FolderService(materialsRoot),event);
-            controller.showFolderPreview(anchor,path,this::refreshRecent);
+            controller.showFolderPreview(anchor,path);
         } catch(IOException ex) { JOptionPane.showMessageDialog(anchor,ex.getMessage(),"과목 자료",JOptionPane.ERROR_MESSAGE); }
     }
 
@@ -115,17 +103,17 @@ public final class FolderModule implements AutoCloseable {
         if(isBusy()||closed)return;
         try {
             Path target=catalog.prepareCourse(new FolderService(materialsRoot),event);
-            controller.receiveFilesInFolder(SwingUtilities.getWindowAncestor(owner),target,List.copyOf(files),this::refreshRecent);
+            controller.receiveFilesInFolder(SwingUtilities.getWindowAncestor(owner),target,List.copyOf(files));
         } catch(IOException ex) { JOptionPane.showMessageDialog(owner,ex.getMessage(),"자료 이동",JOptionPane.ERROR_MESSAGE); }
     }
 
     public void moveInto(JComponent owner, Building building, List<File> files) {
-        controller.receiveFiles(SwingUtilities.getWindowAncestor(owner), key(building), List.copyOf(files), this::refreshRecent);
+        controller.receiveFiles(SwingUtilities.getWindowAncestor(owner), key(building), List.copyOf(files));
     }
 
     public void openMaterialsRoot(JComponent owner){
         if(isBusy()||closed)return;
-        controller.showFolderPreview(owner,materialsRoot,this::refreshRecent);
+        controller.showFolderPreview(owner,materialsRoot);
     }
 
     public JButton searchButton() {
@@ -133,157 +121,9 @@ public final class FolderModule implements AutoCloseable {
         button.addActionListener(e -> {
             if (isBusy() || closed) return;
             String query = JOptionPane.showInputDialog(SwingUtilities.getWindowAncestor(button), "파일·폴더 이름");
-            if (query != null && !query.isBlank()) controller.searchFiles(SwingUtilities.getWindowAncestor(button), query.strip(), this::refreshRecent);
+            if (query != null && !query.isBlank()) controller.searchFiles(SwingUtilities.getWindowAncestor(button), query.strip());
         });
         return button;
-    }
-
-    /** 최근 파일이 없으면 숨겨진 버튼을 반환한다. 배치는 호스트의 건물 좌표에 맞춘다. */
-    public JButton recentButton(Building building) {
-        String id = key(building);
-        JButton button = new JButton();
-        button.setPreferredSize(new Dimension(32, 32));
-        // 버튼 박스 없이 작은 아이콘만 보이고, 건물이나 아이콘에 마우스를 올리면 크게 보인다.
-        button.setContentAreaFilled(false); button.setBorderPainted(false); button.setFocusPainted(false);
-        button.setOpaque(false); button.setMargin(new Insets(0,0,0,0));
-        button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        button.getModel().addChangeListener(e -> showIcon(button));
-        button.getAccessibleContext().setAccessibleName(building.name() + " 최근 파일");
-        button.addActionListener(e -> {
-            if(controller.latest(id)!=null)controller.openLatest(SwingUtilities.getWindowAncestor(button), id);
-
-        });
-        Runnable update = () -> {
-            Path file = controller.latest(id);
-            button.setVisible(file!=null);
-            button.setToolTipText(file!=null?"최근 파일: "+file.getFileName():null);
-            String type=file!=null?FolderService.extension(file).toUpperCase(java.util.Locale.ROOT):"";
-            boolean show=file!=null;
-            button.putClientProperty("icon.small",show?new DocumentIcon(type,file==null,SMALL_ICON):null);
-            button.putClientProperty("icon.large",show?new DocumentIcon(type,file==null,LARGE_ICON):null);
-            showIcon(button);
-            button.getAccessibleContext().setAccessibleName(building.name()+" 최근 파일");
-        };
-        button.putClientProperty("recent.update",update);
-        updates.add(update);
-        update.run();
-        return button;
-    }
-
-    private static final int SMALL_ICON = 12, LARGE_ICON = 24;
-
-    /** 아이콘 위에 마우스가 있거나 지도에서 그 건물 위에 마우스가 있으면 큰 아이콘을 쓴다. */
-    private static void showIcon(JButton button) {
-        boolean large=button.getModel().isRollover()||Boolean.TRUE.equals(button.getClientProperty("map.hover"));
-        Object icon=button.getClientProperty(large?"icon.large":"icon.small");
-        Icon next=icon instanceof Icon value?value:null;
-        if(button.getIcon()!=next)button.setIcon(next);
-    }
-
-    public void refreshRecent() { List.copyOf(updates).forEach(Runnable::run); }
-
-    /**
-     * 작은 아이콘이 건물 밖으로 나가지 않는 위치 중 오른쪽 위에 가장 가까운 곳을 고른다.
-     * 건물이 아이콘보다 작게 그려질 때는 건물 중심을 쓴다.
-     */
-    public static Point iconCenter(java.awt.geom.Path2D shape, java.awt.geom.Point2D fallback) {
-        java.awt.geom.Rectangle2D bounds = shape.getBounds2D();
-        double half = SMALL_ICON / 2.0 + 1;
-        Point best = new Point((int)Math.round(fallback.getX()), (int)Math.round(fallback.getY()));
-        if (bounds.getWidth() < half * 2 || bounds.getHeight() < half * 2) return best;
-        double step = Math.max(1, Math.max(bounds.getWidth(), bounds.getHeight()) / 80), bestScore = Double.NEGATIVE_INFINITY;
-        for (double y = bounds.getMinY() + half; y <= bounds.getMaxY() - half; y += step) {
-            for (double x = bounds.getMaxX() - half; x >= bounds.getMinX() + half; x -= step) {
-                double score = (x - bounds.getMinX()) / bounds.getWidth() - (y - bounds.getMinY()) / bounds.getHeight();
-                if (score <= bestScore) break; // 같은 줄에서 더 왼쪽은 점수가 낮아진다.
-                if (shape.contains(x - half, y - half, half * 2, half * 2)) {
-                    bestScore = score; best = new Point((int)Math.round(x), (int)Math.round(y)); break;
-                }
-            }
-        }
-        return best;
-    }
-
-    /** 빈 지도 패널용: 최근 파일 버튼을 건물 안쪽 오른쪽 위에 배치하고 확대/이동 시 위치를 갱신한다. */
-    public void attach(JComponent canvas, Function<Point, Building> hitTest,
-                       Function<CampusMap.GeoPoint, java.awt.geom.Point2D> project) {
-        if (canvas.getComponentCount() != 0) throw new IllegalArgumentException("최근 파일 오버레이는 자식 컴포넌트가 없는 지도에 연결하세요.");
-        attach(canvas, hitTest);
-        LayoutManager previousLayout = canvas.getLayout();
-        canvas.setLayout(null);
-        java.util.Map<Building,JButton> buttons = new java.util.LinkedHashMap<>();
-        for (Building building : map.buildings()) {
-            JButton button = recentButton(building);
-            buttons.put(building, button);
-            canvas.add(button);
-        }
-        Runnable position = () -> {
-            if (closed) return;
-            var existing=new ArrayList<>(buttons.keySet());
-            for(Building building:existing)if(!building.equals(map.building(building.id()))) {
-                JButton button=buttons.remove(building);canvas.remove(button);updates.remove(button.getClientProperty("recent.update"));
-            }
-            for(Building building:map.buildings())if(!buttons.containsKey(building)) {
-                JButton button=recentButton(building);buttons.put(building,button);canvas.add(button);
-            }
-            buttons.forEach((building,button) -> {
-                if (!button.isVisible()) return;
-                java.awt.geom.Path2D shape = new java.awt.geom.Path2D.Double();
-                for (CampusMap.GeoPoint corner : building.outline()) {
-                    java.awt.geom.Point2D p = project.apply(corner);
-                    if (shape.getCurrentPoint() == null) shape.moveTo(p.getX(), p.getY()); else shape.lineTo(p.getX(), p.getY());
-                }
-                java.awt.geom.Point2D middle = project.apply(building.center());
-                // 지도가 움직이지 않았으면 이전 계산을 다시 쓴다(위치 갱신 타이머가 0.1초마다 돈다).
-                String key = shape.getBounds2D() + "|" + middle;
-                if (!key.equals(button.getClientProperty("icon.key"))) {
-                    button.putClientProperty("icon.center", iconCenter(shape, middle));
-                    button.putClientProperty("icon.key", key);
-                }
-                Point center = (Point) button.getClientProperty("icon.center");
-                int x=center.x-16, y=center.y-16;
-                if(button.getX()!=x || button.getY()!=y || button.getWidth()!=32)
-                    button.setBounds(x,y,32,32);
-            });
-        };
-        Building[] hovered = { null };
-        java.util.function.Consumer<Building> hover = building -> {
-            if (java.util.Objects.equals(building, hovered[0])) return;
-            for (Building old : new Building[] { hovered[0], building }) {
-                JButton button = old == null ? null : buttons.get(old);
-                if (button != null) { button.putClientProperty("map.hover", old.equals(building)); showIcon(button); }
-            }
-            hovered[0] = building;
-        };
-        MouseAdapter movement = new MouseAdapter() {
-            public void mouseDragged(MouseEvent e) { SwingUtilities.invokeLater(position); }
-            public void mouseWheelMoved(MouseWheelEvent e) { SwingUtilities.invokeLater(position); }
-            public void mouseMoved(MouseEvent e) { hover.accept(hitTest.apply(e.getPoint())); }
-            public void mouseExited(MouseEvent e) { hover.accept(null); }
-        };
-        ComponentAdapter resize = new ComponentAdapter() {
-            public void componentResized(ComponentEvent e) { position.run(); }
-        };
-        // 키보드/버튼으로 수행된 지도 zoom도 감지한다. 파일 시스템 조회는 하지 않는다.
-        Timer positions = new Timer(100, e -> { if(canvas.isShowing())position.run(); });
-        positions.start();
-        canvas.addMouseListener(movement);
-        canvas.addMouseMotionListener(movement);
-        canvas.addMouseWheelListener(movement);
-        canvas.addComponentListener(resize);
-        updates.add(position);
-        position.run();
-        detachments.add(() -> {
-            positions.stop();
-            canvas.removeMouseListener(movement);
-            canvas.removeMouseMotionListener(movement);
-            canvas.removeMouseWheelListener(movement);
-            canvas.removeComponentListener(resize);
-            buttons.values().forEach(canvas::remove);
-            canvas.setLayout(previousLayout);
-            canvas.revalidate();
-            canvas.repaint();
-        });
     }
 
     /** 기존 지도 선택/패닝 리스너를 유지한다. hitTest는 확대·이동이 반영된 현재 좌표를 판정해야 한다. */
@@ -323,7 +163,6 @@ public final class FolderModule implements AutoCloseable {
         controller.close();
         detachments.forEach(Runnable::run);
         detachments.clear();
-        updates.clear();
         closed = true;
         try { lock.release(); } finally { channel.close(); }
     }

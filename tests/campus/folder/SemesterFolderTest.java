@@ -29,7 +29,6 @@ public final class SemesterFolderTest {
         CourseFolderSync sync=new CourseFolderSync(files,catalog,model);
         Fixture()throws Exception{model.putSemester(FIRST);model.putSemester(SECOND);}
         Path path(Event event){return files.getRoot().resolve(catalog.relativeCoursePath(event));}
-        Path flat(Event event){return home.resolve("buildings").resolve(catalog.storageKey(event.buildingId())).resolve(CourseCatalog.folderName(event.title()));}
     }
     public static void main(String[] args)throws Exception {
         map=CampusMap.load(Path.of(args[0]));building=map.buildings().get(0).id();otherBuilding=map.buildings().get(1).id();
@@ -48,29 +47,6 @@ public final class SemesterFolderTest {
         test("unassigned-course-is-grouped-under-unassigned-folder",()->{
             Fixture f=new Fixture();Event a=course("a","Unassigned",null);f.model.putEvent(a);f.sync.sync();ok(f.path(a).getParent().getFileName().toString().equals("학기 미지정"),"unassigned folder missing");
         });
-        test("flat-unindexed-course-is-copied-with-original-retained",()->{
-            Fixture f=new Fixture();Event a=course("a","Math",null);f.model.putEvent(a);Path old=f.flat(a).resolve("chapter/notes.txt");write(old,"keep");
-            f.sync.sync();ok(Files.readString(f.path(a).resolve("chapter/notes.txt")).equals("keep")&&Files.readString(old).equals("keep"),"flat migration loses files");
-            f.sync=new CourseFolderSync(f.files,f.catalog,f.model);f.sync.sync();
-            try(var children=Files.list(f.path(a).resolve("chapter"))){ok(children.count()==1,"migration repeated");}
-        });
-        test("flat-course-with-same-named-child-folder-is-migrated",()->{
-            Fixture f=new Fixture();Event a=course("a","Math",null);f.model.putEvent(a);write(f.flat(a).resolve("Math/chapter.txt"),"nested");write(f.flat(a).resolve("notes.txt"),"root");f.sync.sync();
-            ok(Files.readString(f.path(a).resolve("Math/chapter.txt")).equals("nested")&&Files.readString(f.path(a).resolve("notes.txt")).equals("root"),"nested course mistaken for term container");
-        });
-        test("indexed-flat-course-is-split-without-overwriting-files",()->{
-            Fixture f=new Fixture();Event a=course("a","Math",FIRST),b=course("b","Math",SECOND);f.model.putEvent(a);f.model.putEvent(b);Path old=f.flat(a);write(old.resolve("notes.txt"),"old");write(f.path(a).resolve("notes.txt"),"new");
-            Properties previous=new Properties();previous.setProperty("a",f.home.resolve("buildings").relativize(old).toString());previous.setProperty("b",f.home.resolve("buildings").relativize(old).toString());try(OutputStream out=Files.newOutputStream(f.home.resolve(".folder-course-links.properties"))){previous.store(out,"");}
-            f.sync=new CourseFolderSync(f.files,f.catalog,f.model);f.sync.sync();
-            ok(Files.readString(f.path(a).resolve("notes.txt")).equals("new")&&Files.readString(f.path(a).resolve("notes (1).txt")).equals("old"),"collision overwrite");
-            ok(Files.readString(f.path(b).resolve("notes.txt")).equals("old")&&Files.exists(old.resolve("notes.txt")),"shared flat data lost");
-        });
-        test("legacy-term-recovery-does-not-mix-other-semesters",()->{
-            Fixture f=new Fixture();Semester legacy=Semester.legacy("2026-fall");Event a=course("a","Math",legacy);f.model.putEvent(a);
-            Path base=f.flat(a).getParent();write(base.resolve("2026-2학기/Math/notes.txt"),"fall");write(base.resolve("2026-1학기/Math/notes.txt"),"spring");f.sync.sync();
-            ok(Files.readString(f.path(a).resolve("notes.txt")).equals("fall"),"wrong legacy semester recovered");
-            try(var files=Files.list(f.path(a))){ok(files.count()==1,"other semester mixed in");}
-        });
         test("semester-rename-relinks-data-and-preserves-original",()->{
             Fixture f=new Fixture();Event a=course("a","Math",FIRST);f.model.putEvent(a);f.sync.sync();Path old=f.path(a);write(old.resolve("notes.txt"),"keep");
             f.model.putSemester(new Semester(FIRST.id(),"Renamed semester",FIRST.start(),FIRST.end()));f.sync.sync();
@@ -85,11 +61,6 @@ public final class SemesterFolderTest {
         test("semester-and-course-path-traversal-is-contained",()->{
             Fixture f=new Fixture();Semester term=new Semester("odd","../bad:semester",FIRST.start(),FIRST.end());Event a=course("a","../bad:course",term);f.model.putEvent(a);f.sync.sync();
             ok(f.path(a).normalize().startsWith(f.files.getRoot())&&f.catalog.relativeCoursePath(a).getNameCount()==2,"path escaped materials root");
-        });
-        test("course-named-like-semester-migrates-without-recursive-copy",()->{
-            Fixture f=new Fixture();Event a=course("a",FIRST.name(),FIRST);f.model.putEvent(a);Path old=f.flat(a);write(old.resolve("notes.txt"),"keep");f.sync.sync();
-            ok(Files.readString(f.path(a).resolve("notes.txt")).equals("keep")&&Files.exists(old.resolve("notes.txt")),"nested path migration lost files");
-            f.sync=new CourseFolderSync(f.files,f.catalog,f.model);f.sync.sync();try(var files=Files.walk(f.path(a))){ok(files.count()==2,"recursive target copy");}
         });
         test("xml-restart-keeps-semester-material-path",()->{
             Fixture f=new Fixture();Event a=course("a","Math",FIRST);f.model.putEvent(a);f.sync.sync();Path state=f.home.resolve("planner.xml");PlannerStore.save(state,f.model);PlannerModel restored=PlannerStore.load(state);CourseCatalog catalog=new CourseCatalog(map,restored);

@@ -12,12 +12,12 @@ public final class MiniFolderPopup extends JDialog {
     private final BuildingFolderController controller;
     private final Path building;
     public MiniFolderPopup(Window owner, BuildingFolderController controller, FolderService service,
-                           Path building, Runnable updated) throws java.io.IOException {
+                           Path building) throws java.io.IOException {
         super(owner);
         this.controller = controller;
         this.building = building;
         setUndecorated(true);
-        browser = new FolderBrowserPanel(controller, service, building, updated, this::dispose);
+        browser = new FolderBrowserPanel(controller, service, building, this::dispose);
         setContentPane(browser);
         setSize(365,300);
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);

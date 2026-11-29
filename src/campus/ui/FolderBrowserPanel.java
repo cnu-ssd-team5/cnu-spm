@@ -12,7 +12,6 @@ public final class FolderBrowserPanel extends JPanel {
     private final BuildingFolderController controller;
     private final Path building;
     private final FileOperations operations;
-    private final Runnable updated;
     private Path current;
     private boolean working;
     private final Deque<Path> back=new ArrayDeque<>(),forward=new ArrayDeque<>();
@@ -34,12 +33,11 @@ public final class FolderBrowserPanel extends JPanel {
             }
         }
     };
-    FolderBrowserPanel(BuildingFolderController controller,FolderService service,Path building,Runnable updated,Runnable closeAction)throws java.io.IOException {
+    FolderBrowserPanel(BuildingFolderController controller,FolderService service,Path building,Runnable closeAction)throws java.io.IOException {
         super(new BorderLayout());
         this.service=service;
         this.controller=controller;
         this.building=building;
-        this.updated=updated;
         current=controller.initial(building);
         operations=controller.operationsFor(building);
         setOpaque(false);
@@ -182,7 +180,6 @@ public final class FolderBrowserPanel extends JPanel {
                 }
                 reload();
                 list.requestFocusInWindow();
-                updated.run();
             }
         }
         .execute();
@@ -244,8 +241,6 @@ public final class FolderBrowserPanel extends JPanel {
             if(Files.isDirectory(p))navigate(p);
             else {
                 Desktop.getDesktop().open(p.toFile());
-                new RecentFiles(service,building).record(p);
-                updated.run();
             }
         }
         catch(Exception e) {
@@ -288,8 +283,6 @@ public final class FolderBrowserPanel extends JPanel {
             operations.created(p);
             reload();
             Desktop.getDesktop().open(p.toFile());
-            new RecentFiles(service,building).record(p);
-            updated.run();
         }
         catch(Exception e) {
             error(e);

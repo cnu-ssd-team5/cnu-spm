@@ -171,7 +171,6 @@ public final class MainFrame extends JFrame {
                 refreshWeather();
                 weatherTimer.start();
             }
-            @Override public void windowActivated(WindowEvent e) {if(!folders.isBusy())folders.refreshRecent();}
             @Override public void windowClosing(WindowEvent e) {
                 if (!isEnabled()) return;
                 if(folders.isBusy()) { JOptionPane.showMessageDialog(MainFrame.this,"파일 작업이 끝난 뒤 닫아 주세요.");return; }

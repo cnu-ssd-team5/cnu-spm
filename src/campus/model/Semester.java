@@ -41,11 +41,6 @@ public record Semester(String id, String name, LocalDate start, LocalDate end) {
         return new Semester(id, year + "년 " + seasonLabel(season), start, end);
     }
 
-    public String legacyFolderName() {
-        return id.matches("[0-9]{4}-(spring|summer|fall|winter)")
-                ? id.substring(0, 4) + "-" + seasonLabel(id.substring(5)) : null;
-    }
-
     private static String seasonLabel(String season) {
         return switch (season) {
             case "spring" -> "1학기";

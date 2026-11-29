@@ -10,8 +10,6 @@ public final class BuildingFolderController {
     private FolderBrowserPanel inline;
     private final campus.folder.CourseCatalog catalog;
     private boolean moving;
-    private Runnable folderChanged=()->{};
-    public void setFolderChanged(Runnable listener){folderChanged=java.util.Objects.requireNonNull(listener);}
     private Path previewBuilding;
     private final java.util.Map<Path,javax.swing.Timer> cleanupTimers=new java.util.HashMap<>();
     private final java.util.List<MapFileSearch> searches=new java.util.ArrayList<>();
@@ -51,39 +49,16 @@ public final class BuildingFolderController {
             preview=null;
         }
     }
-    public void searchFiles(Window owner,String query,Runnable updated) {
+    public void searchFiles(Window owner,String query) {
         if(isWorking())return;
         closePreview();
         searches.removeIf(dialog->!dialog.isDisplayable());
-        searches.add(new MapFileSearch(owner,service,query,updated,(folder,anchor)->showFolderPreview(anchor,folder,updated),path->{
+        searches.add(new MapFileSearch(owner,service,query,(folder,anchor)->showFolderPreview(anchor,folder),path->{
             Path relative=service.getRoot().relativize(path);
             return catalog.displayName(relative.getName(0).toString())+(relative.getNameCount()>1?" / "+relative.subpath(1,relative.getNameCount()):"");
         }));
     }
-    public Path latest(String buildingName) {
-        try {
-            var courses=catalog.coursesInBuilding(buildingName).stream().map(service.getRoot()::resolve).toList();
-            if(courses.isEmpty())return null;
-            return new campus.folder.RecentFiles(service,service.getRoot()).list().stream()
-                    .filter(file->courses.stream().anyMatch(file::startsWith)).findFirst().orElse(null);
-        }
-        catch(Exception e) {
-            return null;
-        }
-    }
-    public void openLatest(Window owner,String buildingName) {
-        try {
-            Path path=latest(buildingName);
-            if(path==null)return;
-            java.awt.Desktop.getDesktop().open(path.toFile());
-            Path semester=service.getRoot().resolve(service.getRoot().relativize(path).getName(0));
-            new campus.folder.RecentFiles(service,semester).record(path);
-        }
-        catch(Exception e) {
-            JOptionPane.showMessageDialog(owner,e.getMessage());
-        }
-    }
-    public void receiveFiles(Window owner,String buildingName,java.util.List<java.io.File> files,Runnable updated) {
+    public void receiveFiles(Window owner,String buildingName,java.util.List<java.io.File> files) {
         if(isWorking())return;
         try {
             Path building=catalog.prepare(service,buildingName);
@@ -92,10 +67,10 @@ public final class BuildingFolderController {
             if(!courses.isEmpty()&&selected==null)return;
             Path target=selected==null?building.resolve("학기 미지정"):building.resolve(selected);
             Files.createDirectories(service.checked(target));
-            receiveFilesInFolder(owner,target,files,updated);
+            receiveFilesInFolder(owner,target,files);
         } catch(Exception e) { JOptionPane.showMessageDialog(owner,e.getMessage()); }
     }
-    public void receiveFilesInFolder(Window owner,Path destination,java.util.List<java.io.File> files,Runnable updated) {
+    public void receiveFilesInFolder(Window owner,Path destination,java.util.List<java.io.File> files) {
         if(isWorking())return;
         try {
             Path target=service.checked(destination);
@@ -112,7 +87,6 @@ public final class BuildingFolderController {
                 protected void done() {
                     moving=false;
                     try { get(); } catch(Exception e) { JOptionPane.showMessageDialog(owner,e.getCause()==null?e.getMessage():e.getCause().getMessage()); }
-                    updated.run();
                 }
             }.execute();
         } catch(Exception e) { JOptionPane.showMessageDialog(owner,e.getMessage()); }
@@ -135,7 +109,6 @@ public final class BuildingFolderController {
             if(campus.folder.EmptyFolderCleanup.remove(service,building)) {
                 // 폴더를 다시 열어 Ctrl+Z로 삭제 파일을 복구할 수 있도록 실행 취소 기록은 유지한다.
                 if(attempt>0)cleanupLog(building,attempt,"정리 완료",null);
-                folderChanged.run();
             } else cleanupLog(building,attempt,"보존: 파일·링크 또는 새 항목이 있음",null);
         } catch(java.io.IOException ex) { retryCleanup(building,attempt,ex); }
     }
@@ -157,13 +130,13 @@ public final class BuildingFolderController {
                 java.nio.charset.StandardCharsets.UTF_8,StandardOpenOption.CREATE,StandardOpenOption.APPEND); }
         catch(java.io.IOException logFailure) {System.err.print(message);}
     }
-    public FolderBrowserPanel openInline(Path folder, Runnable updated) throws java.io.IOException {
+    public FolderBrowserPanel openInline(Path folder) throws java.io.IOException {
         Path target = service.checked(folder);
         Path building = service.getRoot().resolve(service.getRoot().relativize(target).getName(0));
         closePreview();
         closeInline();
         cancelCleanup(building);
-        FolderBrowserPanel browser = new FolderBrowserPanel(this, service, building, updated, null);
+        FolderBrowserPanel browser = new FolderBrowserPanel(this, service, building, null);
         browser.setName("inline-course-files");
         browser.setPreferredSize(new java.awt.Dimension(0, 265));
         browser.startAt(target);
@@ -181,7 +154,7 @@ public final class BuildingFolderController {
         inline.release();
         inline = null;
     }
-    public void showFolderPreview(javax.swing.JComponent anchor,Path folder,Runnable updated) {
+    public void showFolderPreview(javax.swing.JComponent anchor,Path folder) {
         if(isWorking())return;
         try {
             Path target=service.checked(folder);
@@ -194,10 +167,9 @@ public final class BuildingFolderController {
             Path building=target.equals(service.getRoot())?target:service.getRoot().resolve(service.getRoot().relativize(target).getName(0));
             cancelCleanup(building);previewBuilding=building;
             Files.createDirectories(target);
-            preview=new MiniFolderPopup(javax.swing.SwingUtilities.getWindowAncestor(anchor),this,service,building,updated);
+            preview=new MiniFolderPopup(javax.swing.SwingUtilities.getWindowAncestor(anchor),this,service,building);
             preview.startAt(target);
             preview.showBeside(anchor);
-            updated.run();
         } catch(Exception e) {
             JOptionPane.showMessageDialog(anchor,e.getMessage());
         }

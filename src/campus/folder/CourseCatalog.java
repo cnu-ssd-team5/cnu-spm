@@ -20,9 +20,6 @@ public final class CourseCatalog {
             storageKeys.put(b.id(), b.id().startsWith("pin:") ? "핀 ("+b.id().replace(':','_')+")" : counts.get(name.toLowerCase(Locale.ROOT))>1?name+" ("+b.id().replace(':','_')+")":name);
         });
     }
-    public static String key(String id) {
-        return "b-"+Base64.getUrlEncoder().withoutPadding().encodeToString(id.getBytes(StandardCharsets.UTF_8));
-    }
     public String storageKey(String id) {
         String name=storageKeys.get(id);
         if(name==null) {
@@ -39,12 +36,11 @@ public final class CourseCatalog {
         try { return FolderService.validName(value); }
         catch(IllegalArgumentException e) { return "건물_"+value; }
     }
-    private boolean belongs(String id,String value) { return key(id).equals(value)||storageKey(id).equals(value); }
     public String displayName(String key) {
         String semester=model.semesters().stream().filter(term->semesterFolder(term).equals(key))
                 .map(campus.model.Semester::name).findFirst().orElse(null);
         if(semester!=null)return semester;
-        return map.buildings().stream().filter(b->belongs(b.id(),key)).map(CampusMap.Building::name).findFirst().orElse(key);
+        return map.buildings().stream().filter(b->storageKey(b.id()).equals(key)).map(CampusMap.Building::name).findFirst().orElse(key);
     }
     /** 학기 폴더에 연결된 과목 목록. 빈 폴더 정리와 탐색의 기준이다. */
     public List<String> names(String key) {
@@ -53,7 +49,7 @@ public final class CourseCatalog {
     }
     public List<String> coursesInBuilding(String key) {
         return model.events().stream().filter(e->e.category()==PlannerModel.Category.CLASS
-                &&map.building(e.buildingId())!=null&&belongs(e.buildingId(),key))
+                &&map.building(e.buildingId())!=null&&storageKey(e.buildingId()).equals(key))
                 .map(e->relativeCoursePath(e).toString()).distinct().sorted().toList();
     }
     public Path relativeCoursePath(PlannerModel.Event event) {

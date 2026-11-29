@@ -8,7 +8,7 @@ import java.util.*;
 import java.util.List;
 /** 지도 검색 결과에는 건물/강의 경로를 함께 표시한다. */
 public final class MapFileSearch extends JDialog {
-    public MapFileSearch(Window owner,FolderService service,String keyword,Runnable updated,
+    public MapFileSearch(Window owner,FolderService service,String keyword,
                          java.util.function.BiConsumer<Path,JComponent> openFolder, java.util.function.Function<Path,String> displayPath) {
         super(owner,"파일 검색 · "+keyword,ModalityType.MODELESS);
         DefaultListModel<Path> model=new DefaultListModel<>();
@@ -42,9 +42,6 @@ public final class MapFileSearch extends JDialog {
                 }
                 if(!Files.isRegularFile(p))throw new java.io.IOException("파일이 이동되거나 삭제되었습니다. 다시 검색해 주세요.");
                 Desktop.getDesktop().open(p.toFile());
-                Path building=service.getRoot().resolve(service.getRoot().relativize(p).getName(0));
-                new RecentFiles(service,building).record(p);
-                updated.run();
             }
             catch(Exception ex) {
                 JOptionPane.showMessageDialog(this,ex.getMessage());

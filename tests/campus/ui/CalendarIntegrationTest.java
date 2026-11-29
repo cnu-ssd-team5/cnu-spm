@@ -27,8 +27,6 @@ public final class CalendarIntegrationTest {
     static int passed,failed;
     static CampusMap map;
     static String building,otherBuilding;
-    /** 학기 기능을 없애기 전에 쓰던 학기 폴더 이름 */
-    static final String FORMER_TERM="2026-2학기";
     static final LocalDate MONDAY=LocalDate.of(2026,11,16);
     static void test(String name,Checked task) {
         try {task.run();passed++;System.out.println("PASS "+name);}
@@ -48,8 +46,6 @@ public final class CalendarIntegrationTest {
         void sync()throws IOException {if(sync==null)sync=new CourseFolderSync(files,catalog,model);sync.sync();}
         Path folder(Event event){return files.getRoot().resolve(catalog.relativeCoursePath(event));}
         /** 학기 기능을 없애기 전의 폴더 구조: 건물/2026-2학기/과목 */
-        Path legacy(Event event){return temp.resolve("data/buildings").resolve(catalog.storageKey(event.buildingId())).resolve(FORMER_TERM).resolve(CourseCatalog.folderName(event.title()));}
-        Path historical(Event event){return files.getRoot().resolve(FORMER_TERM).resolve(CourseCatalog.folderName(event.title()));}
         void write(Path file,String text)throws IOException {Files.createDirectories(file.getParent());Files.writeString(file,text);}
     }
     static void onEdt(Checked run)throws Exception {
@@ -87,28 +83,6 @@ public final class CalendarIntegrationTest {
             Fixture f=new Fixture();Event a=course("tt:group:MONDAY","Algorithms",building);
             Event b=new Event("tt:group:WEDNESDAY",a.title(),building,a.start(),a.end(),a.category(),DayOfWeek.WEDNESDAY,null,"");
             f.model.putEvent(a);f.model.putEvent(b);f.sync();ok(f.folder(a).equals(f.folder(b)),"duplicate course folders");
-        });
-        test("former-semester-folder-keeps-historical-semester",()->{
-            Fixture f=new Fixture();Event a=course("a","Math",building);f.model.putEvent(a);
-            Path old=f.legacy(a).resolve("chapter/notes.txt");f.write(old,"kept");f.sync();
-            ok(Files.readString(f.historical(a).resolve("chapter/notes.txt")).equals("kept"),"historical semester not preserved");
-            ok(Files.readString(old).equals("kept"),"original semester folder removed");
-            f.sync=new CourseFolderSync(f.files,f.catalog,f.model);f.sync();
-            try(var paths=Files.list(f.historical(a).resolve("chapter"))){ok(paths.count()==1,"duplicate migration");}
-        });
-        test("legacy-with-links-preserves-existing-conflicting-file",()->{
-            Fixture f=new Fixture();Event a=course("a","Physics",building);f.model.putEvent(a);
-            f.write(f.legacy(a).resolve("notes.txt"),"old");f.write(f.folder(a).resolve("notes.txt"),"new");
-            Properties links=new Properties();links.setProperty(a.id(),f.temp.resolve("data/buildings").relativize(f.legacy(a)).toString());
-            try(var out=Files.newOutputStream(f.temp.resolve("data/.folder-course-links.properties"))){links.store(out,"");}
-            f.sync();ok(Files.readString(f.folder(a).resolve("notes.txt")).equals("new"),"new overwritten");
-            ok(Files.readString(f.folder(a).resolve("notes (1).txt")).equals("old"),"old lost");
-        });
-        test("legacy-course-named-like-semester-no-recursive-copy",()->{
-            Fixture f=new Fixture();Event a=course("a",FORMER_TERM,building);f.model.putEvent(a);
-            f.write(f.legacy(a).resolve("notes.txt"),"keep");f.sync();
-            ok(Files.readString(f.historical(a).resolve("notes.txt")).equals("keep"),"nested historical migration missing");
-            ok(Files.exists(f.legacy(a).resolve("notes.txt")),"original removed");
         });
         test("rename-and-building-change-move-course-folder",()->{
             Fixture f=new Fixture();Event a=course("a","Math",building);f.model.putEvent(a);f.sync();

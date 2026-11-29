@@ -15,17 +15,11 @@ public final class CourseFolderSync {
     private final CourseCatalog catalog;
     private final PlannerModel model;
     private final Path state;
-    private final LegacyMaterialsMigration migration;
     private Properties previous=new Properties();
 
     public CourseFolderSync(FolderService service,CourseCatalog catalog,PlannerModel model)throws IOException {
-        this(service,catalog,model,service.getRoot().getFileName().toString().equals("materials")
-                ?Map.of("buildings",service.getRoot().getParent().resolve("buildings")):Map.of());
-    }
-    public CourseFolderSync(FolderService service,CourseCatalog catalog,PlannerModel model,Map<String,Path> legacyRoots)throws IOException {
         this.service=service;this.catalog=catalog;this.model=model;
         state=service.getRoot().getParent().resolve(".folder-material-links.properties");
-        migration=new LegacyMaterialsMigration(service,catalog,model,legacyRoots);
         if(Files.exists(state))try(InputStream in=Files.newInputStream(state)){previous.load(in);}
     }
 
@@ -40,7 +34,6 @@ public final class CourseFolderSync {
     }
 
     public SyncResult synchronize()throws IOException {
-        boolean migrated=migration.migrate();
         Properties next=current();
         boolean changed=!next.equals(previous);
         Set<Path> activeFolders = new HashSet<>();
@@ -73,14 +66,14 @@ public final class CourseFolderSync {
         }
         for (Path path : activeFolders) Files.createDirectories(service.checked(path));
         boolean cleaned = removeUnlinkedEmptyFolders(activeFolders);
-        if (!changed && Files.isRegularFile(state)) return new SyncResult(migrated,cleaned);
+        if (!changed && Files.isRegularFile(state)) return new SyncResult(false,cleaned);
         Path temporary=Files.createTempFile(state.getParent(),"course-links-",".tmp");
         try {
             try(OutputStream out=Files.newOutputStream(temporary)){next.store(out,"Course folder locations");}
             Files.move(temporary,state,StandardCopyOption.REPLACE_EXISTING);
             previous=next;
         } finally {Files.deleteIfExists(temporary);}
-        return new SyncResult(changed||migrated,cleaned);
+        return new SyncResult(changed,cleaned);
     }
     private boolean removeUnlinkedEmptyFolders(Set<Path> activeFolders) throws IOException {
         boolean cleaned = false;
