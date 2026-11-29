@@ -301,6 +301,16 @@ public final class TaskCategoryTest {
                 if (oldHome == null) System.clearProperty("campus.home"); else System.setProperty("campus.home", oldHome);
             }
         });
+        test("schedule-names-resembling-base-schedule-are-rejected", () -> {
+            for (String name : List.of("기본 시간표", "기본시간표", " 기본 시간 표 ", "기본\t시간표"))
+                ok(ScheduleProfiles.isReservedName(name), "reserved name accepted: " + name);
+            for (String name : List.of("friend", "기본 시간표 2", "내 기본 시간표"))
+                ok(!ScheduleProfiles.isReservedName(name), "normal name rejected: " + name);
+            ScheduleProfiles profiles = new ScheduleProfiles(Files.createTempDirectory(output, "profile-names-"));
+            try { profiles.importSchedule("기본시간표", new PlannerModel()); throw new AssertionError("spaced variant imported"); }
+            catch (IllegalArgumentException expected) { }
+            ok(profiles.all().isEmpty() && profiles.importSchedule("friend", new PlannerModel()).name().equals("friend"), "normal import failed");
+        });
         System.out.println("TOTAL PASS=" + passed + " FAIL=" + failed); System.exit(failed == 0 ? 0 : 1);
     }
 }

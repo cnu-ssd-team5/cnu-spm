@@ -52,6 +52,11 @@ public final class ScheduleProfiles {
 
     public Path file(Profile profile) { return directory.resolve(profile.id() + ".xml"); }
 
+    /** "기본시간표", "기본 시간 표"처럼 띄어쓰기만 다른 이름도 기본 시간표와 헷갈리므로 사용할 수 없습니다. */
+    public static boolean isReservedName(String name) {
+        return name != null && name.replaceAll("\\s", "").equals("기본시간표");
+    }
+
     public void save(Profile profile) throws IOException {
         PlannerStore.saveProfileSchedule(file(profile), new NamedSchedule(profile.name(), profile.model()));
     }
@@ -63,7 +68,7 @@ public final class ScheduleProfiles {
             throw new IllegalArgumentException("시간표 이름은 1~40자로 입력해 주세요.");
         }
         Profile existing = find(cleanName);
-        if (existing == null && cleanName.equals("기본 시간표"))
+        if (existing == null && isReservedName(cleanName))
             throw new IllegalArgumentException("다른 시간표 이름을 입력해 주세요.");
         UUID id = existing == null ? UUID.randomUUID() : existing.id();
         PlannerModel merged = new PlannerModel();

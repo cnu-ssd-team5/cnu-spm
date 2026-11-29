@@ -732,7 +732,9 @@ public final class MainFrame extends JFrame {
     }
     void showSharingDialog() {
         if (folders.isBusy()) return;
-        JOptionPane options = new JOptionPane("일정 파일", JOptionPane.PLAIN_MESSAGE);
+        // 내보낸 파일에는 메모도 들어가므로 친구에게 보내기 전에 알 수 있게 안내합니다.
+        JOptionPane options = new JOptionPane("일정 파일\n내보내기 파일에는 수업·과제와 메모, 하루 메모, 핀이 함께 저장됩니다. (건물 메모 제외)",
+                JOptionPane.PLAIN_MESSAGE);
         JButton export = Theme.button("내보내기", false, () -> options.setValue(Boolean.FALSE));
         JButton importButton = Theme.button("가져오기", false, () -> options.setValue(Boolean.TRUE));
         options.setOptions(new Object[]{export, importButton});
@@ -792,7 +794,7 @@ public final class MainFrame extends JFrame {
         String name = JOptionPane.showInputDialog(scheduleListDialog, "새 시간표 이름");
         if (name == null) return;
         try {
-            if (profiles.find(name) != null || "기본 시간표".equals(name.strip()))
+            if (profiles.find(name) != null || ScheduleProfiles.isReservedName(name))
                 throw new IllegalArgumentException("이미 사용 중인 시간표 이름입니다.");
             applyProfile(profiles.importSchedule(name, new PlannerModel()));
         } catch (IOException | IllegalArgumentException ex) {
