@@ -1,6 +1,7 @@
 package campus.ui;
 
 import campus.calendar.CalendarPanel;
+import campus.calendar.PlannerTime;
 import campus.calendar.DeadlineDialog;
 import campus.map.CampusMap;
 import campus.map.RouteService;
@@ -9,12 +10,15 @@ import campus.model.PlannerModel.*;
 import campus.model.PlannerModel.Event;
 import campus.model.PlannerStore;
 import campus.model.Semester;
+import campus.profiles.ScheduleProfiles;
+import campus.profiles.ScheduleProfiles.Profile;
 import campus.service.DeadlineReminderService;
 import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.file.*;
 import java.time.*;
 import java.util.ArrayList;
@@ -269,6 +273,29 @@ public final class TaskCategoryTest {
                 fill.start(); try { frame.editDeadline(null, DAY, true); } finally { fill.stop(); }
                 if (failure.get() != null) throw new AssertionError(failure.get());
                 ok(model.deadlines().size() == 1 && PlannerStore.load(state).deadlines().get(0).displayTitle().equals("[기초통계학] 최종 과제 제출"), "runtime did not save subject from current model");
+            } finally {
+                if (frame != null) { frame.closeMapWorkspace(); frame.dispose(); }
+                if (oldHome == null) System.clearProperty("campus.home"); else System.setProperty("campus.home", oldHome);
+            }
+        });
+        test("deadline-reminders-follow-base-schedule-only", () -> {
+            Path home = Files.createTempDirectory(output, "reminder-base-"); String oldHome = System.getProperty("campus.home"); System.setProperty("campus.home", home.toString());
+            LocalDate tomorrow = PlannerTime.today().plusDays(1);
+            PlannerModel friend = new PlannerModel(); friend.putDeadline(new Deadline("theirs", "친구과제", tomorrow, "", false));
+            Profile profile = new ScheduleProfiles(home.resolve("friends")).importSchedule("테스트친구", friend);
+            PlannerModel mine = new PlannerModel(); MainFrame frame = null;
+            try {
+                frame = new MainFrame(map, new RouteService(map), mine, home.resolve("state.xml")); frame.addNotify(); frame.validate();
+                Field tray = NotificationCenter.class.getDeclaredField("tray"); tray.setAccessible(true); tray.set(field(frame, "notifications"), null); // 테스트 중 윈도우 토스트를 띄우지 않습니다.
+                JLabel clock = (JLabel) field(field(frame, "timeTools"), "clock");
+                Method apply = MainFrame.class.getDeclaredMethod("applyProfile", Profile.class); apply.setAccessible(true);
+                apply.invoke(frame, profile);
+                ok(!String.valueOf(clock.getToolTipText()).contains("친구과제"), "friend schedule deadline was notified");
+                mine.putDeadline(new Deadline("mine", "내과제", tomorrow, "", false));
+                Method check = MainFrame.class.getDeclaredMethod("checkReminders"); check.setAccessible(true);
+                check.invoke(frame);
+                ok(String.valueOf(clock.getToolTipText()).contains("내과제"), "base deadline not notified while another schedule is shown");
+                ok(Files.notExists(home.resolve("friends").resolve(profile.id() + ".xml.reminders.properties")), "friend reminder ledger created");
             } finally {
                 if (frame != null) { frame.closeMapWorkspace(); frame.dispose(); }
                 if (oldHome == null) System.clearProperty("campus.home"); else System.setProperty("campus.home", oldHome);

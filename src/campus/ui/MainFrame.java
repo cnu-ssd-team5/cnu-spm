@@ -88,7 +88,7 @@ public final class MainFrame extends JFrame {
     private final javax.swing.Timer noteTimer;
     private boolean unsaved;
     private final NotificationCenter notifications;
-    private DeadlineReminderService reminders;
+    private final DeadlineReminderService reminders;
     private String lastReminderError = "";
     private final javax.swing.Timer reminderTimer;
     private final TimeToolsPanel timeTools;
@@ -407,7 +407,8 @@ public final class MainFrame extends JFrame {
 
     private void checkReminders() {
         java.util.List<DeadlineReminderService.Reminder> due=new java.util.ArrayList<>();
-        reminders.check(displayedModel(),PlannerTime.today(),due::add);
+        // 마감 알림은 실제 내 일정인 기본 시간표만 확인합니다. 시간표 목록의 다른 시간표는 참고용입니다.
+        reminders.check(model,PlannerTime.today(),due::add);
         if(!due.isEmpty()) {
             String summary=String.join(" / ",due.stream().limit(3).map(DeadlineReminderService.Reminder::message).toList());
             if(due.size()>3)summary+=" 외 "+(due.size()-3)+"개";
@@ -831,7 +832,6 @@ public final class MainFrame extends JFrame {
             }
             folders.closePopup();
             activeProfile = profile;
-            reminders = remindersFor(profile == null ? statePath : profiles.file(profile));
             profilePlaces = nextPlaces;
             profileRoutes = nextRoutes;
             profilePlans = profile == null ? null : new DayPlanService(nextPlaces, nextRoutes);
