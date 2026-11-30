@@ -804,19 +804,72 @@ public final class MainFrame extends JFrame {
 
     private void showScheduleListDialog() {
         if (scheduleListDialog == null) {
-            scheduleListDialog = new ScheduleListDialog(this, this::applyProfile, this::createProfile, () -> share(true));
+            scheduleListDialog = new ScheduleListDialog(this, this::applyProfile, this::createProfile, () -> share(true),
+                    this::renameProfile, this::deleteProfile);
         }
         scheduleListDialog.refresh(profiles, activeProfile);
         scheduleListDialog.setVisible(true);
         scheduleListDialog.toFront();
     }
 
-    private void applyProfile(Profile profile) {
-        if (changeScheduleContext(profile)) {
-            if (scheduleListDialog != null) scheduleListDialog.setVisible(false);
-            String next = MATERIALS_VIEW.equals(activeView) ? lastScheduleView : activeView;
-            showView(next, PLANNER_VIEW.equals(next) ? plannerDate : null);
+    private void refreshScheduleList() {
+        if (scheduleListDialog != null) scheduleListDialog.refresh(profiles, activeProfile);
+    }
+
+    private void renameProfile(Profile profile) {
+        Object name = JOptionPane.showInputDialog(scheduleListDialog, "새 시간표 이름", "시간표 이름 변경",
+                JOptionPane.PLAIN_MESSAGE, null, null, profile.name());
+        if (name == null) return;
+        try {
+            renameSchedule(profile, name.toString());
+        } catch (IOException | IllegalArgumentException ex) {
+            JOptionPane.showMessageDialog(scheduleListDialog, ex.getMessage(), "시간표 이름", JOptionPane.WARNING_MESSAGE);
         }
+    }
+
+    /** 보고 있는 시간표라면 수정 중인 내용을 먼저 저장하고, 이후 저장도 새 이름으로 하도록 바꿉니다. */
+    private void renameSchedule(Profile profile, String name) throws IOException {
+        boolean showing = activeProfile != null && activeProfile.id().equals(profile.id());
+        if (showing) {
+            noteTimer.stop();
+            if (unsaved && !persist()) return;
+        }
+        Profile renamed = profiles.rename(profile, name);
+        if (showing) {
+            activeProfile = renamed;
+            profileStatus.setText("현재 시간표 · " + renamed.name());
+        }
+        refreshScheduleList();
+    }
+
+    private void deleteProfile(Profile profile) {
+        if (JOptionPane.showConfirmDialog(scheduleListDialog,
+                "\"" + profile.name() + "\" 시간표를 삭제할까요?\n삭제한 시간표는 되돌릴 수 없습니다.",
+                "시간표 삭제", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) return;
+        try {
+            deleteSchedule(profile);
+        } catch (IOException ex) {
+            JOptionPane.showMessageDialog(scheduleListDialog, "시간표를 삭제하지 못했습니다.\n" + ex.getMessage(),
+                    "시간표 삭제", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    /** 보고 있는 시간표를 지우면 먼저 기본 시간표로 돌아갑니다. 돌아가지 못하면 지우지 않습니다. */
+    private void deleteSchedule(Profile profile) throws IOException {
+        if (activeProfile != null && activeProfile.id().equals(profile.id()) && !showSchedule(null)) return;
+        profiles.delete(profile);
+        refreshScheduleList();
+    }
+
+    private void applyProfile(Profile profile) {
+        if (showSchedule(profile) && scheduleListDialog != null) scheduleListDialog.setVisible(false);
+    }
+
+    private boolean showSchedule(Profile profile) {
+        if (!changeScheduleContext(profile)) return false;
+        String next = MATERIALS_VIEW.equals(activeView) ? lastScheduleView : activeView;
+        showView(next, PLANNER_VIEW.equals(next) ? plannerDate : null);
+        return true;
     }
 
     private boolean changeScheduleContext(Profile profile) {
