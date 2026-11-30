@@ -23,7 +23,7 @@ public final class TimetableService {
     public static LocalDate sunday(LocalDate date) {
         return date.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY));
     }
-    public LocalDate dateFor(DayOfWeek day) {
+    public LocalDate dateFor(DayOfWeek day) {   // 달력에서 시작월일 + 요일을 통해 실제 날짜 계산
         return (weekStart == null ? sunday(PlannerTime.today()) : weekStart).plusDays(day.getValue() % 7);
     }
     public List<PlannerModel.Occurrence> occurrences(DayOfWeek day) {

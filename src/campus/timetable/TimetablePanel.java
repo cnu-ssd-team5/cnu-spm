@@ -70,7 +70,7 @@ public final class TimetablePanel extends JPanel {
         });
         JPanel controls=Theme.transparent(new BorderLayout(8,0));
         JButton merge=Theme.quietButton("시간표 통합","주간시간표",()->{
-            CourseMergeDialog dialog=new CourseMergeDialog(SwingUtilities.getWindowAncestor(this),this.model,this.map,this.save,null);
+            CourseMergeDialog dialog=new CourseMergeDialog(SwingUtilities.getWindowAncestor(this),this.model,this.map,this.save,currentSemester);
             dialog.setVisible(true);refresh(selectedDate);
         });
         merge.setName("timetable-merge-courses");merge.setToolTipText("같은 과목의 수업 시간을 하나로 연결");

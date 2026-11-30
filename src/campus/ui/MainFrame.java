@@ -708,7 +708,10 @@ public final class MainFrame extends JFrame {
         });
     }
     private boolean saveChanged() {
-        unsaved=true;boolean saved=persist();refresh();return saved;
+        unsaved=true;
+        boolean saved=persist();
+        refresh();
+        return saved;
     }
     void editDeadline(PlannerModel.Deadline item,LocalDate date,boolean linked) {
         var result=DeadlineDialog.open(this,displayedModel(),date,item,linked);if(result==null)return;
@@ -967,18 +970,18 @@ public final class MainFrame extends JFrame {
     }
 
     void changeDate(LocalDate date) {
-        if (folders.isBusy()) return;
-        noteTimer.stop();
-        if (unsaved && !persist()) return;
-        selectDate(date);
-        refresh();
+        if (folders.isBusy()) return;       // 자료함 작업 중이면 날짜 이동을 중단
+        noteTimer.stop();                   // 메모 지연 저장 타이머를 정지
+        if (unsaved && !persist()) return;  //미저장 내용이 있으면 저장하고, 실패하면 이동 중단
+        selectDate(date);                   // 새 날짜를 선택 날짜로 설정
+        refresh();                          // 화면 갱신
     }
 
     private void selectDate(LocalDate date) {
         selectedDate = date;
         searchedRoute = null;
         daily.showSearchedRoute(null);
-        visibleMap().clearSearchRoute();
+        visibleMap().clearSearchRoute();        //지도의 경로를 clear
     }
 
     private void refresh() {
@@ -986,8 +989,8 @@ public final class MainFrame extends JFrame {
         timeTools.refreshSchedule(selectedDate);
         week.refresh(selectedDate);
         switch (activeView) {
-            case "주간시간표" -> timetable.refresh(selectedDate);
-            case "달력" -> calendar.refresh(selectedDate);
+            case "주간시간표" -> timetable.refresh(selectedDate);   // 중앙 화면을 갱신
+            case "달력" -> calendar.refresh(selectedDate);         
             case MATERIALS_VIEW -> materials.refresh();
             case PLANNER_VIEW -> dailyPlanner.refresh(plannerDate, forecast.get(plannerDate));
         }
@@ -1002,8 +1005,7 @@ public final class MainFrame extends JFrame {
         revalidate();
         repaint();
     }
-
-    private void updateMapSummary() {
+    private void updateMapSummary() {    
         boolean searching = searchedRoute != null;
         // 최단거리 결과를 보는 동안에는 일정 경로를 그리지 않으므로 스위치를 잠근다.
         routeSwitch.setEnabled(!searching);

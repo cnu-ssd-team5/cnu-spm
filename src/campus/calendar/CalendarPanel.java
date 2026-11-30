@@ -358,12 +358,12 @@ public final class CalendarPanel extends JPanel {
         boolean nearby=lastClickPoint!=null && lastClickPoint.distance(point)<=6;
         boolean repeated=date.equals(lastClickDate) && nearby && elapsed>=0 && elapsed<=interval;
         boolean doubleClick=event.getClickCount()==2 || (event.getClickCount()==1 && repeated);
-        if (doubleClick) {
-            openPlanner(date);
+        if (doubleClick) {          // 더블클릭시 플래너로 이동
+            openPlanner(date);      
             return;
         }
         lastClickDate=date;lastClickWhen=event.getWhen();lastClickPoint=point;
-        onDateSelect.accept(date);
+        onDateSelect.accept(date);  //날짜 선택을 처리하기로 연결해 둔 메서드에 이 날짜를 넘겨라
         SwingUtilities.invokeLater(this::focusSelectedDay);
     }
 

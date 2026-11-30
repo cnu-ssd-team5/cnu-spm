@@ -341,7 +341,7 @@ public final class PlannerModel {
         }
         return List.copyOf(result);
     }
-
+    
     public synchronized void putEvent(Event event) {
         Objects.requireNonNull(event, "일정");
         if (event.semester() != null) {
