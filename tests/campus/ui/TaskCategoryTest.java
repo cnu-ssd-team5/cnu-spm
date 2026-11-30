@@ -311,6 +311,62 @@ public final class TaskCategoryTest {
             catch (IllegalArgumentException expected) { }
             ok(profiles.all().isEmpty() && profiles.importSchedule("friend", new PlannerModel()).name().equals("friend"), "normal import failed");
         });
+        test("schedule-profiles-rename-and-delete", () -> {
+            Path dir = Files.createTempDirectory(output, "profile-manage-");
+            ScheduleProfiles profiles = new ScheduleProfiles(dir);
+            Profile a = profiles.importSchedule("후보 A", new PlannerModel()), b = profiles.importSchedule("후보 B", new PlannerModel());
+            Profile renamed = profiles.rename(a, "  최종안 ");
+            ok(renamed.id().equals(a.id()) && renamed.name().equals("최종안") && profiles.file(renamed).equals(profiles.file(a)), "rename moved file");
+            ok(new ScheduleProfiles(dir).find("최종안") != null && new ScheduleProfiles(dir).find("후보 A") == null, "rename not saved");
+            for (String bad : List.of("후보 b", "기본시간표", " ")) {
+                try { profiles.rename(renamed, bad); throw new AssertionError("bad name accepted: " + bad); } catch (IllegalArgumentException expected) { }
+            }
+            ok(profiles.rename(renamed, "최종안").name().equals("최종안"), "same name rejected");
+            Path ledger = dir.resolve(b.id() + ".xml.reminders.properties"); Files.writeString(ledger, "x=2026-01-01");
+            profiles.delete(b);
+            ok(Files.notExists(profiles.file(b)) && Files.notExists(ledger) && profiles.find("후보 B") == null, "delete left files");
+            ok(new ScheduleProfiles(dir).all().stream().map(Profile::name).toList().equals(List.of("최종안")), "deleted schedule reloaded");
+            try { profiles.rename(b, "다시"); throw new AssertionError("deleted schedule renamed"); } catch (IllegalArgumentException expected) { }
+        });
+        test("schedule-list-manage-menu-calls-rename-and-delete", () -> {
+            ScheduleProfiles profiles = new ScheduleProfiles(Files.createTempDirectory(output, "profile-menu-"));
+            Profile one = profiles.importSchedule("friend", new PlannerModel()), two = profiles.importSchedule("후보", new PlannerModel());
+            List<String> calls = new ArrayList<>();
+            campus.profiles.ScheduleListDialog list = new campus.profiles.ScheduleListDialog(null, p -> { }, () -> { }, () -> { },
+                    p -> calls.add("rename:" + p.name()), p -> calls.add("delete:" + p.name()));
+            try {
+                list.refresh(profiles, null);
+                List<JButton> manage = all(list.getContentPane(), JButton.class).stream().filter(button -> String.valueOf(button.getName()).startsWith("schedule-manage:")).toList();
+                ok(manage.size() == 2, "manage buttons should exist only for named schedules");
+                JPopupMenu menu = named(list.getContentPane(), "schedule-manage:" + two.id(), JButton.class).getComponentPopupMenu();
+                ok(menu != null && all(list.getContentPane(), JButton.class).stream().anyMatch(button -> "후보".equals(button.getText()) && button.getComponentPopupMenu() == menu), "right-click menu missing");
+                for (Component item : menu.getComponents()) if (item instanceof JMenuItem menuItem) menuItem.doClick();
+                ok(calls.equals(List.of("rename:후보", "delete:후보")), "menu actions: " + calls);
+            } finally { list.dispose(); }
+        });
+        test("main-frame-renames-and-deletes-shown-schedule", () -> {
+            Path home = Files.createTempDirectory(output, "profile-frame-"); String oldHome = System.getProperty("campus.home"); System.setProperty("campus.home", home.toString());
+            Profile created = new ScheduleProfiles(home.resolve("friends")).importSchedule("후보", new PlannerModel());
+            MainFrame frame = null;
+            try {
+                frame = new MainFrame(map, new RouteService(map), new PlannerModel(), home.resolve("state.xml")); frame.addNotify(); frame.validate();
+                ScheduleProfiles profiles = (ScheduleProfiles) field(frame, "profiles"); Profile profile = profiles.find("후보");
+                Method apply = MainFrame.class.getDeclaredMethod("applyProfile", Profile.class); apply.setAccessible(true); apply.invoke(frame, profile);
+                Method rename = MainFrame.class.getDeclaredMethod("renameSchedule", Profile.class, String.class); rename.setAccessible(true);
+                rename.invoke(frame, profile, "최종안");
+                ok(((JLabel) field(frame, "profileStatus")).getText().equals("현재 시간표 · 최종안"), "banner kept old name");
+                Field unsaved = MainFrame.class.getDeclaredField("unsaved"); unsaved.setAccessible(true); unsaved.setBoolean(frame, true);
+                Method persist = MainFrame.class.getDeclaredMethod("persist"); persist.setAccessible(true);
+                ok((Boolean) persist.invoke(frame) && new ScheduleProfiles(home.resolve("friends")).find("최종안") != null, "later save restored old name");
+                Method delete = MainFrame.class.getDeclaredMethod("deleteSchedule", Profile.class); delete.setAccessible(true);
+                delete.invoke(frame, field(frame, "activeProfile"));
+                ok(field(frame, "activeProfile") == null && !((JPanel) field(frame, "profileBanner")).isVisible(), "did not return to base schedule");
+                ok(Files.notExists(profiles.file(created)) && profiles.all().isEmpty(), "schedule file not deleted");
+            } finally {
+                if (frame != null) { frame.closeMapWorkspace(); frame.dispose(); }
+                if (oldHome == null) System.clearProperty("campus.home"); else System.setProperty("campus.home", oldHome);
+            }
+        });
         System.out.println("TOTAL PASS=" + passed + " FAIL=" + failed); System.exit(failed == 0 ? 0 : 1);
     }
 }
