@@ -103,6 +103,17 @@ public final class PlannerCourseUiTest {
             CourseMergeDialog dialog=new CourseMergeDialog(null,model,map,()->true,empty);
             try{ok(choices(dialog).isEmpty()&&!named(dialog,"course-merge-save",JButton.class).isEnabled()&&named(dialog,"course-merge-count",JLabel.class).getText().contains("없습니다"),"empty semester unsafe");named(dialog,"course-merge-semester",JComboBox.class).setSelectedItem("학기 미지정");ok(choices(dialog).size()==1&&choices(dialog).get(0).semester()==null,"unassigned mixed with terms");}finally{dialog.dispose();}
         });
+        test("merge-list-shows-four-courses-and-three-at-minimum-size",()->{
+            PlannerModel model=new PlannerModel();
+            for(int i=0;i<8;i++)for(DayOfWeek day:List.of(DayOfWeek.MONDAY,DayOfWeek.WEDNESDAY))model.putEvent(new Event("tt:viewport-"+i+":"+day,"시연 과목 "+i,building,LocalTime.of(13,0),LocalTime.of(14,0),Category.CLASS,day,null,"","","",TERM));
+            CourseMergeDialog dialog=new CourseMergeDialog(null,model,map,()->true,TERM);
+            try{capture(dialog,"course-merge-four-visible.png");JScrollPane scroll=named(dialog,"course-merge-browser",JScrollPane.class);JPanel rows=named(dialog,"course-merge-list",JPanel.class);
+                int count=0;for(Component row:rows.getComponents())if(row.getY()+row.getHeight()<=scroll.getViewport().getHeight())count++;
+                ok(count>=4,"default list shows only "+count+" courses");dialog.setSize(dialog.getMinimumSize());dialog.validate();count=0;
+                for(Component row:rows.getComponents())if(row.getY()+row.getHeight()<=scroll.getViewport().getHeight())count++;
+                ok(count>=3,"minimum list shows only "+count+" courses");capture(dialog,"course-merge-minimum-list.png");
+            }finally{dialog.dispose();}
+        });
         test("merge-save-failure-can-be-retried-without-new-events",()->{
             PlannerModel model=model();int[] saves={0};CourseMergeDialog dialog=new CourseMergeDialog(null,model,map,()->++saves[0]>1,TERM);
             try{select(dialog,"mon","wed");JButton save=named(dialog,"course-merge-save",JButton.class);save.doClick();String id=model.course("mon").id();ok(save.isEnabled()&&save.getText().contains("다시")&&!named(dialog,"course-merge-semester",JComboBox.class).isEnabled()&&all(dialog,JCheckBox.class).stream().noneMatch(JCheckBox::isEnabled),"retry controls unsafe");save.doClick();ok(saves[0]==2&&model.events().size()==2&&model.course("wed").id().equals(id)&&named(dialog,"course-merge-semester",JComboBox.class).isEnabled(),"retry duplicated events or course");}finally{dialog.dispose();}

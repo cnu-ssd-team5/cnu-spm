@@ -53,6 +53,7 @@ public final class CourseMergeDialog extends JDialog {
         courses.setLayout(new BoxLayout(courses, BoxLayout.Y_AXIS));
         JPanel list = Theme.transparent(new BorderLayout()); list.add(courses, BorderLayout.NORTH);
         JScrollPane browser = Theme.scroll(list); browser.setBorder(BorderFactory.createLineBorder(Theme.LINE));
+        browser.setName("course-merge-browser"); browser.setPreferredSize(new Dimension(0, 320));
         JPanel body = Theme.transparent(new BorderLayout(0, 8));
         JPanel summary = Theme.transparent(new BorderLayout());
         count.setName("course-merge-count"); clear.setName("course-merge-clear");
@@ -61,7 +62,7 @@ public final class CourseMergeDialog extends JDialog {
         details.setName("course-merge-details"); details.setEditable(false); details.setFont(Theme.font(12, Font.PLAIN));
         details.setForeground(Theme.MUTED); details.setLineWrap(true); details.setWrapStyleWord(true);
         details.setBackground(Theme.BACKGROUND); details.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
-        JScrollPane preview = Theme.scroll(details); preview.setPreferredSize(new Dimension(0, 104));
+        JScrollPane preview = Theme.scroll(details); preview.setPreferredSize(new Dimension(0, 72));
         body.add(preview, BorderLayout.SOUTH); content.add(body, BorderLayout.CENTER);
         JPanel footer = Theme.transparent(new BorderLayout(0, 8));
         status.setName("course-merge-status"); footer.add(status, BorderLayout.NORTH);
@@ -76,7 +77,9 @@ public final class CourseMergeDialog extends JDialog {
         Semester initial = preferred == null ? model.semesterFor(PlannerTime.today()) : model.semester(preferred.id());
         semesters.setSelectedItem(initial != null ? initial : terms.isEmpty() ? UNASSIGNED : terms.get(0));
         semesters.addActionListener(e -> { reload(null); status.setText(" "); });
-        setSize(800, 600); setMinimumSize(new Dimension(680, 500)); setLocationRelativeTo(owner); reload(null);
+        int height = Math.min(740, Toolkit.getDefaultToolkit().getScreenSize().height - 80);
+        setSize(800, height); setMinimumSize(new Dimension(680, Math.min(660, height)));
+        setLocationRelativeTo(owner); reload(null);
     }
 
     private List<Course> selected() { return entries.stream().filter(course -> checked.contains(course.id())).toList(); }
