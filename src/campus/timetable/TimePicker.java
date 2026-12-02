@@ -17,11 +17,17 @@ public final class TimePicker extends JPanel {
     private LocalTime preserved;
 
     public TimePicker(boolean endOfDayAllowed) {
+        this(endOfDayAllowed, 8, 5);
+    }
+
+    public TimePicker(boolean endOfDayAllowed, int firstHour, int minuteStep) {
         super(new GridLayout(1, 2, 6, 0));
+        if (firstHour < 0 || firstHour > 23 || minuteStep <= 0 || 60 % minuteStep != 0)
+            throw new IllegalArgumentException("시간 선택 범위를 확인해 주세요.");
         this.endOfDayAllowed = endOfDayAllowed;
         setOpaque(false);
-        for (int value = 8; value <= (endOfDayAllowed ? 24 : 23); value++) hour.addItem(value);
-        for (int value = 0; value < 60; value += 5) minute.addItem(value);
+        for (int value = firstHour; value <= (endOfDayAllowed ? 24 : 23); value++) hour.addItem(value);
+        for (int value = 0; value < 60; value += minuteStep) minute.addItem(value);
         for (JComboBox<Integer> choices : java.util.List.of(hour, minute)) {
             choices.setMaximumRowCount(12);
             choices.setFont(Theme.font(13, Font.PLAIN));
@@ -37,8 +43,8 @@ public final class TimePicker extends JPanel {
         }
         hour.getAccessibleContext().setAccessibleName("시");
         minute.getAccessibleContext().setAccessibleName("분");
-        hour.setToolTipText("시 (08~24)");
-        minute.setToolTipText("분 (5분 단위)");
+        hour.setToolTipText(String.format("시 (%02d~%02d)", firstHour, endOfDayAllowed ? 24 : 23));
+        minute.setToolTipText("분 (" + minuteStep + "분 단위)");
         JPanel hours = Theme.transparent(new BorderLayout(3, 0));
         hours.add(hour, BorderLayout.CENTER);
         hours.add(Theme.label("시", 12, Theme.MUTED), BorderLayout.EAST);
@@ -51,9 +57,15 @@ public final class TimePicker extends JPanel {
             if (adjusting) return;
             preserved = null;
             if ((Integer) hour.getSelectedItem() == 24) minute.setSelectedItem(0);
-            minute.setEnabled((Integer) hour.getSelectedItem() != 24);
+            minute.setEnabled(isEnabled() && (Integer) hour.getSelectedItem() != 24);
         });
         minute.addActionListener(e -> { if (!adjusting) preserved = null; });
+    }
+
+    @Override public void setEnabled(boolean enabled) {
+        super.setEnabled(enabled);
+        if (hour != null) hour.setEnabled(enabled);
+        if (minute != null) minute.setEnabled(enabled && !Integer.valueOf(24).equals(hour.getSelectedItem()));
     }
 
     public LocalTime time() {
@@ -72,7 +84,7 @@ public final class TimePicker extends JPanel {
             int minutes = time.equals(LocalTime.MAX) ? 0 : time.getMinute();
             retainValue(hour, hours);
             retainValue(minute, minutes);
-            minute.setEnabled(hours != 24);
+            minute.setEnabled(isEnabled() && hours != 24);
             // Keep an older/imported off-grid time intact until the user changes it.
             preserved = time;
         } finally {

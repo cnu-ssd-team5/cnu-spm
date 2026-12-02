@@ -2,7 +2,7 @@ package campus.ui;
 
 import campus.model.PlannerModel;
 import campus.model.PlannerModel.Deadline;
-import campus.model.PlannerModel.TaskPriority;
+import campus.timetable.TimePicker;
 import campus.weather.WeatherBadge;
 import campus.weather.WeatherForecast;
 import java.awt.*;
@@ -27,6 +27,7 @@ final class DailyPlannerPanel extends JPanel {
     private final JCheckBox showCompleted = Theme.checkBox("완료 항목 보기", false);
     private final JPanel deadlineRows = Theme.transparent(new GridLayout(0, 1, 0, 8));
     private final JButton addTask;
+    private final PlannerTimeGrid timeGrid;
     private final JButton addDeadline = Theme.button("+ 추가", false, this::addDeadline);
 
     private final JTextArea memo = new JTextArea();
@@ -50,9 +51,12 @@ final class DailyPlannerPanel extends JPanel {
         weatherLabel.setVisible(false);
         add(header, BorderLayout.NORTH);
 
-        JPanel columns = Theme.transparent(new GridLayout(1, 2, 12, 0));
-        JPanel checklist = Theme.card(new BorderLayout(0, 12));
+        JPanel columns = Theme.transparent(new GridBagLayout());
+        JPanel checklist = Theme.card(new BorderLayout(0, 8));
         checklist.setBackground(Theme.BACKGROUND);
+        checklist.setName("planner-checklist");
+        checklist.setMinimumSize(new Dimension(384, 160));
+        checklist.setPreferredSize(new Dimension(440, 0));
         JPanel taskHeader = Theme.transparent(new BorderLayout(4, 0));
         JPanel taskHeading = Theme.transparent(new GridLayout(0, 1, 0, 4));
         taskHeading.add(Theme.heading("체크리스트", 15));
@@ -63,8 +67,33 @@ final class DailyPlannerPanel extends JPanel {
         taskHeader.add(addTask, BorderLayout.EAST);
         checklist.add(taskHeader, BorderLayout.NORTH);
         tasks.setOpaque(false);
-        checklist.add(Theme.scroll(tasks), BorderLayout.CENTER);
-        columns.add(checklist);
+        JPanel sheet = new JPanel(new BorderLayout(8, 0)) {
+            @Override public void doLayout() {
+                Component time = ((BorderLayout) getLayout()).getLayoutComponent(BorderLayout.EAST);
+                time.setPreferredSize(new Dimension(Math.min(248, Math.max(188, getWidth() - 208)), 0));
+                super.doLayout();
+            }
+        };
+        sheet.setOpaque(false);
+        JScrollPane taskScroll = Theme.scroll(tasks);
+        taskScroll.setName("planner-goals-scroll");
+        taskScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        taskScroll.setMinimumSize(new Dimension(136, 96));
+        sheet.add(taskScroll, BorderLayout.CENTER);
+        timeGrid = new PlannerTimeGrid(time -> frame.editChecklist(date, time),
+                task -> frame.editDeadline(task, date, false));
+        JPanel timeColumn = Theme.transparent(new BorderLayout(0, 8));
+        JLabel timeHeading = Theme.heading("시간 계획 · 10분 단위", 12);
+        timeHeading.setToolTipText("빈 시간 칸을 드래그해 목표 추가 · 목표 더블클릭으로 편집");
+        timeColumn.add(timeHeading, BorderLayout.NORTH);
+        timeColumn.add(timeGrid.scrollPane(), BorderLayout.CENTER);
+        timeColumn.add(Theme.label("파랑: 시간표 · 색상: 목표", 11, Theme.MUTED), BorderLayout.SOUTH);
+        sheet.add(timeColumn, BorderLayout.EAST);
+        checklist.add(sheet, BorderLayout.CENTER);
+        GridBagConstraints column = new GridBagConstraints();
+        column.gridx = 0; column.gridy = 0; column.weightx = .72; column.weighty = 1;
+        column.fill = GridBagConstraints.BOTH;
+        columns.add(checklist, column);
 
         JPanel notebook = Theme.card(new BorderLayout(0, 12));
         notebook.setBackground(Theme.BACKGROUND);
@@ -76,9 +105,13 @@ final class DailyPlannerPanel extends JPanel {
         Theme.onTextChange(memo, this::saveMemo);
         notebook.add(Theme.scroll(memo), BorderLayout.CENTER);
         JPanel right = Theme.transparent(new GridLayout(2, 1, 0, 12));
+        right.setName("planner-notes-deadlines");
+        right.setMinimumSize(new Dimension(200, 160));
+        right.setPreferredSize(new Dimension(224, 0));
         right.add(deadlinePanel());
         right.add(notebook);
-        columns.add(right);
+        column.gridx = 1; column.weightx = .28; column.insets = new Insets(0, 8, 0, 0);
+        columns.add(right, column);
         add(columns, BorderLayout.CENTER);
     }
 
@@ -103,7 +136,9 @@ final class DailyPlannerPanel extends JPanel {
             finally { refreshing = false; }
         }
 
-        var checklist = model.plannerTasks(date).stream().filter(task -> !task.deadlineLinked()).toList();
+        var checklist = model.plannerTasks(date).stream().filter(task -> !task.deadlineLinked())
+                .sorted(java.util.Comparator.comparing(Deadline::completed)
+                        .thenComparingInt(task -> task.plannedTime() == null ? 1440 : task.plannedTime().startMinute())).toList();
         long completed = checklist.stream().filter(Deadline::completed).count();
         taskCount.setText(completed + " / " + checklist.size() + " 완료");
         tasks.removeAll();
@@ -125,6 +160,7 @@ final class DailyPlannerPanel extends JPanel {
         tasks.add(Theme.transparent(new BorderLayout()), row);
         tasks.revalidate();
         tasks.repaint();
+        timeGrid.refresh(model, date);
         refreshDeadlines();
     }
 
@@ -192,6 +228,7 @@ final class DailyPlannerPanel extends JPanel {
         JButton item = Theme.button("<html>" + title + "<br><small>" + deadline.taskCategory() + " · " + due + " · " + status + "</small></html>",
                 false, () -> frame.editDeadline(deadline, deadline.plannerDate(), true));
         item.setName("deadline:" + deadline.id());
+        item.setPreferredSize(new Dimension(0, 80));
         item.setHorizontalAlignment(SwingConstants.LEFT);
         item.setToolTipText("<html>" + title + " · " + due + " · " + status + "</html>");
         item.setForeground(deadline.completed() ? Theme.MUTED : days == 0 ? Theme.TODAY_TEXT : Theme.INK);
@@ -218,34 +255,26 @@ final class DailyPlannerPanel extends JPanel {
     }
 
     private JPanel taskRow(Deadline task) {
-        JPanel row = new JPanel(new BorderLayout(4, 8)) {
-            @Override protected void paintComponent(Graphics graphics) {
-                Graphics2D g = (Graphics2D) graphics.create();
-                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                int width = getWidth() - 2;
-                int height = getHeight() - 3;
-                g.setColor(new Color(40, 52, 72, 16));
-                g.fillRoundRect(1, 2, width, height, 12, 12);
-                g.setColor(task.completed() ? new Color(0xF7F8FA) : Color.WHITE);
-                g.fillRoundRect(0, 0, width, height, 12, 12);
-                g.setColor(Theme.LINE);
-                g.drawRoundRect(0, 0, width - 1, height - 1, 12, 12);
-                g.dispose();
-            }
-        };
+        JPanel row = Theme.transparent(new BorderLayout(4, 4));
         row.setOpaque(false);
-        row.setBorder(BorderFactory.createEmptyBorder(8, 8, 12, 8));
+        row.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.LINE),
+                BorderFactory.createEmptyBorder(4, 0, 8, 0)));
         JCheckBox checkbox = Theme.checkBox(task.displayTitle(), task.completed());
         checkbox.setName("daily-task:" + task.id());
-        checkbox.setToolTipText("<html>" + Theme.html(task.displayTitle()) + " · " + task.taskCategory() + "</html>");
+        checkbox.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 4, 0, 0,
+                task.completed() ? Theme.LINE : new Color(task.color().rgb())), BorderFactory.createEmptyBorder(0, 4, 0, 0)));
+        checkbox.setBorderPainted(true);
+        checkbox.setToolTipText("<html>" + Theme.html(task.displayTitle()) + "</html>");
         checkbox.setFont(Theme.font(13, Font.BOLD));
         checkbox.setForeground(task.completed() ? COMPLETE_TEXT : ACTIVE_TEXT);
         checkbox.addActionListener(e -> frame.toggleDailyTask(task));
         row.add(checkbox, BorderLayout.NORTH);
         JPanel actions = Theme.transparent(new FlowLayout(FlowLayout.RIGHT, 4, 0));
-        JButton edit = Theme.button("편집", false, () -> frame.editDeadline(task, task.plannerDate(), false));
+        JButton edit = Theme.button("수정", false, () -> frame.editDeadline(task, task.plannerDate(), false));
+        edit.setName("daily-edit:" + task.id());
         edit.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
-        edit.getAccessibleContext().setAccessibleName(task.displayTitle() + " 편집");
+        edit.getAccessibleContext().setAccessibleName(task.displayTitle() + " 수정");
+        edit.setToolTipText("목표·시간·우선순위·색상·내용 수정");
         JButton delete = Theme.deleteButton("삭제", () -> frame.deleteDailyTask(task));
         delete.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
         delete.getAccessibleContext().setAccessibleName(task.displayTitle() + " 삭제");
@@ -253,38 +282,59 @@ final class DailyPlannerPanel extends JPanel {
         actions.add(delete);
         JPanel details = Theme.transparent(new BorderLayout(0, 4));
         JPanel meta = Theme.transparent(new BorderLayout(4, 0));
-        meta.add(priorityBadge(task.priority(), task.completed()), BorderLayout.WEST);
+        meta.add(priorityBadge(task), BorderLayout.WEST);
         meta.add(actions, BorderLayout.EAST);
         details.add(meta, BorderLayout.NORTH);
-        if (!task.note().isBlank()) {
-            String escaped = Theme.html("#" + task.note().strip()).replaceAll("\\R", "<br>");
-            JLabel description = Theme.label("<html><div style='width:170px'>" + escaped + "</div></html>", 12,
-                    task.completed() ? COMPLETE_TEXT : ACTIVE_TEXT);
-            description.setToolTipText("<html>" + escaped + "</html>");
-            details.add(description, BorderLayout.CENTER);
+        JPanel body = Theme.transparent(new BorderLayout(0, 4));
+        if (task.plannedTime() != null) {
+            var time = task.plannedTime();
+            body.add(Theme.label(TimePicker.display(time.start()) + "–" + TimePicker.display(time.end()), 11, Theme.MUTED), BorderLayout.NORTH);
         }
+        if (!task.note().isBlank()) {
+            JTextArea description = new JTextArea(task.note().strip()) {
+                @Override public Dimension getPreferredSize() {
+                    int width = Math.max(96, tasks.getWidth() - 4);
+                    var view = getUI().getRootView(this);
+                    view.setSize(width, Integer.MAX_VALUE);
+                    return new Dimension(width, (int) Math.ceil(view.getPreferredSpan(javax.swing.text.View.Y_AXIS)));
+                }
+            };
+            description.setLineWrap(true);
+            description.setWrapStyleWord(true);
+            description.setEditable(false);
+            description.setFocusable(false);
+            description.setCaret(new javax.swing.text.DefaultCaret() {
+                @Override protected void adjustVisibility(Rectangle rectangle) { /* 읽기 전용 내용은 목록을 스크롤하지 않는다. */ }
+            });
+            description.setOpaque(false);
+            description.setFont(Theme.font(12, Font.PLAIN));
+            description.setForeground(task.completed() ? COMPLETE_TEXT : ACTIVE_TEXT);
+            description.getAccessibleContext().setAccessibleName(task.displayTitle() + " 내용");
+            description.setToolTipText("<html>" + Theme.html(task.note()).replaceAll("\\R", "<br>") + "</html>");
+            body.add(description, BorderLayout.CENTER);
+        }
+        details.add(body, BorderLayout.CENTER);
         row.add(details, BorderLayout.CENTER);
         return row;
     }
 
-    private static JLabel priorityBadge(TaskPriority priority, boolean completed) {
-        Color marker = completed ? new Color(0xEDF0F3) : switch (priority) {
-            case HIGH -> new Color(0xFFD5D9);
-            case NORMAL -> new Color(0xFFE0B0);
-            case LOW -> new Color(0xD6EFAE);
-        };
-        JLabel badge = new JLabel("우선순위 " + priority) {
+    private static JLabel priorityBadge(Deadline task) {
+        Color marker = task.completed() ? new Color(0xEDF0F3) : new Color(task.color().rgb());
+        JLabel badge = new JLabel("우선순위 " + task.priority()) {
             @Override protected void paintComponent(Graphics graphics) {
                 Graphics2D g = (Graphics2D) graphics.create();
                 g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                 g.setColor(marker);
                 g.fillRoundRect(0, 3, getWidth(), getHeight() - 5, 7, 7);
+                g.setColor(Theme.pastelOutline(marker));
+                g.drawRoundRect(0, 3, getWidth() - 1, getHeight() - 6, 7, 7);
                 g.dispose();
                 super.paintComponent(graphics);
             }
         };
         badge.setFont(Theme.font(11, Font.BOLD));
-        badge.setForeground(completed ? COMPLETE_TEXT : ACTIVE_TEXT);
+        badge.setName("task-priority:" + task.id());
+        badge.setForeground(task.completed() ? COMPLETE_TEXT : ACTIVE_TEXT);
         badge.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
         return badge;
     }

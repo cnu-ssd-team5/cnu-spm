@@ -146,21 +146,69 @@ public final class PlannerModel {
         @Override public String toString() { return label; }
     }
 
+    /** 화면과 저장 파일에서 공유하는 체크리스트 파스텔 색상. Swing에 의존하지 않는다. */
+    public enum TaskColor {
+        PINK("핑크", 0xF5CED7), PEACH("살구", 0xF6D8BE), LEMON("레몬", 0xF5EDB6), MINT("민트", 0xCEE8D9),
+        SKY("하늘", 0xCDE4F5), LAVENDER("라벤더", 0xDDD4F2), LILAC("라일락", 0xEDCEE9), SAND("샌드", 0xE3DDD0);
+
+        private final String label;
+        private final int rgb;
+        TaskColor(String label, int rgb) { this.label = label; this.rgb = rgb; }
+        public int rgb() { return rgb; }
+        @Override public String toString() { return label; }
+        public static TaskColor defaultFor(TaskPriority priority) {
+            return priority == TaskPriority.HIGH ? PINK : priority == TaskPriority.LOW ? MINT : PEACH;
+        }
+    }
+
+    /** 하루 안의 10분 단위 체크리스트 시간. LocalTime.MAX는 24:00 종료를 뜻한다. */
+    public record TaskTime(LocalTime start, LocalTime end) {
+        public TaskTime {
+            Objects.requireNonNull(start, "시작 시간");
+            Objects.requireNonNull(end, "종료 시간");
+            if (!end.isAfter(start) || !onGrid(start) || !end.equals(LocalTime.MAX) && !onGrid(end))
+                throw new IllegalArgumentException("체크리스트 시간은 같은 날의 10분 단위로 지정해 주세요.");
+        }
+        private static boolean onGrid(LocalTime time) {
+            return time.getMinute() % 10 == 0 && time.getSecond() == 0 && time.getNano() == 0;
+        }
+        public int startMinute() { return start.getHour() * 60 + start.getMinute(); }
+        public int endMinute() { return end.equals(LocalTime.MAX) ? 1440 : end.getHour() * 60 + end.getMinute(); }
+        public static TaskTime ofMinutes(int start, int end) {
+            if (start < 0 || end > 1440 || end <= start) throw new IllegalArgumentException("시간 범위를 확인해 주세요.");
+            return new TaskTime(LocalTime.of(start / 60, start % 60), end == 1440 ? LocalTime.MAX : LocalTime.of(end / 60, end % 60));
+        }
+    }
+
     public record Deadline(String id, String title, LocalDate date, String note,
                            boolean completed, LocalDate completedOn, TaskPriority priority,
                            LocalDate plannerDate, boolean deadlineLinked,
-                           TaskCategory taskCategory, String courseTitle) {
+                           TaskCategory taskCategory, String courseTitle, TaskTime plannedTime, TaskColor color) {
         public Deadline {
             id = requiredText(id, "마감 일정 ID");
             title = requiredText(title, "마감 일정 이름");
             Objects.requireNonNull(date, "마감 날짜");
             Objects.requireNonNull(plannerDate, "플래너 날짜");
             if (!deadlineLinked) date = plannerDate;
+            if (deadlineLinked && plannedTime != null) throw new IllegalArgumentException("시간 구간은 일일 체크리스트에 지정해 주세요.");
             note = Objects.requireNonNullElse(note, "");
             priority = Objects.requireNonNullElse(priority, TaskPriority.NORMAL);
+            color = Objects.requireNonNullElse(color, TaskColor.defaultFor(priority));
             taskCategory = Objects.requireNonNullElse(taskCategory, TaskCategory.TODO);
             courseTitle = taskCategory == TaskCategory.ASSIGNMENT ? requiredText(courseTitle, "과제 과목") : "";
             if (!completed) completedOn = null;
+        }
+
+        public Deadline(String id, String title, LocalDate date, String note, boolean completed,
+                        LocalDate completedOn, TaskPriority priority, LocalDate plannerDate, boolean deadlineLinked,
+                        TaskCategory taskCategory, String courseTitle, TaskTime plannedTime) {
+            this(id, title, date, note, completed, completedOn, priority, plannerDate, deadlineLinked, taskCategory, courseTitle, plannedTime, null);
+        }
+
+        public Deadline(String id, String title, LocalDate date, String note, boolean completed,
+                        LocalDate completedOn, TaskPriority priority, LocalDate plannerDate, boolean deadlineLinked,
+                        TaskCategory taskCategory, String courseTitle) {
+            this(id, title, date, note, completed, completedOn, priority, plannerDate, deadlineLinked, taskCategory, courseTitle, null);
         }
 
         /** 과목명은 선택 당시 이름을 보관하고, 편집할 원문 제목과 구분한다. */
@@ -226,11 +274,11 @@ public final class PlannerModel {
 
     public synchronized void putSemester(Semester semester) {
         Objects.requireNonNull(semester, "학기");
-        if (semesters.values().stream().anyMatch(old -> !old.id().equals(semester.id())
+        if (semesters.values().stream().anyMatch(old -> !old.id().equals(semester.id())     //다른 학기와 이름이 중복되는지 검사한다.
                 && old.name().equalsIgnoreCase(semester.name())))
             throw new IllegalArgumentException("같은 이름의 학기가 있습니다.");
-        semesters.put(semester.id(), semester);
-        events.replaceAll((id, event) -> event.semester() != null && event.semester().id().equals(semester.id())
+        semesters.put(semester.id(), semester);             //학기 ID를 기준으로 학기를 추가하거나 교체한다.
+        events.replaceAll((id, event) -> event.semester() != null && event.semester().id().equals(semester.id())    // 수정한 학기에 연결된 수업들도 새 학기 정보로 교체한다.
                 ? event.withSemester(semester) : event);
     }
 
@@ -517,7 +565,7 @@ public final class PlannerModel {
         boolean completed = !deadline.completed();
         deadlines.put(deadline.id(), new Deadline(deadline.id(), deadline.title(), deadline.date(),
                 deadline.note(), completed, completed ? PlannerTime.today() : null, deadline.priority(),
-                deadline.plannerDate(), deadline.deadlineLinked(), deadline.taskCategory(), deadline.courseTitle()));
+                deadline.plannerDate(), deadline.deadlineLinked(), deadline.taskCategory(), deadline.courseTitle(), deadline.plannedTime(), deadline.color()));
     }
 
     /** Merge a shared planner without replacing existing personal records. */
@@ -702,7 +750,7 @@ public final class PlannerModel {
     private static Deadline copyDeadline(Deadline deadline, String id) {
         return new Deadline(id, deadline.title(), deadline.date(), deadline.note(),
                 deadline.completed(), deadline.completedOn(), deadline.priority(),
-                deadline.plannerDate(), deadline.deadlineLinked(), deadline.taskCategory(), deadline.courseTitle());
+                deadline.plannerDate(), deadline.deadlineLinked(), deadline.taskCategory(), deadline.courseTitle(), deadline.plannedTime(), deadline.color());
     }
 
     synchronized Set<Cancellation> cancellations() {

@@ -714,8 +714,16 @@ public final class MainFrame extends JFrame {
         return saved;
     }
     void editDeadline(PlannerModel.Deadline item,LocalDate date,boolean linked) {
-        var result=DeadlineDialog.open(this,displayedModel(),date,item,linked);if(result==null)return;
-        if(result.deleted())displayedModel().removeDeadline(result.deadline().id());else displayedModel().putDeadline(result.deadline());
+        editDeadline(item,date,linked,item==null?null:item.plannedTime());
+    }
+    void editChecklist(LocalDate date,PlannerModel.TaskTime time) {
+        editDeadline(null,date,false,time);
+    }
+    private void editDeadline(PlannerModel.Deadline item,LocalDate date,boolean linked,PlannerModel.TaskTime time) {
+        var result=DeadlineDialog.open(this,displayedModel(),date,item,linked,time);
+        if(result==null)return;
+        if(result.deleted())displayedModel().removeDeadline(result.deadline().id());
+        else displayedModel().putDeadline(result.deadline());
         saveChanged();
     }
     void toggleDailyTask(PlannerModel.Deadline task) {

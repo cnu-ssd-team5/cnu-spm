@@ -107,7 +107,7 @@ public final class WorkspaceMaterialsTest {
       ok("플래너".equals(f(host,"activeView"))&&sunday.plusDays(3).equals(f(host,"plannerDate"))
               &&host.selectedDate().equals(sunday.plusDays(3)),"Enter did not select and open the exact date");
      });
-     test("planner-checklist-keeps-insertion-order-and-dated-notes", () -> {
+     test("planner-checklist-keeps-stable-ties-and-dated-notes", () -> {
       LocalDate date=PlannerTime.today();
       var openPlanner=MainFrame.class.getDeclaredMethod("openPlanner",LocalDate.class);openPlanner.setAccessible(true);
       model.putDeadline(new Deadline("daily-low","일반 읽기",date,"",false,null,TaskPriority.LOW,date,false));
@@ -118,11 +118,11 @@ public final class WorkspaceMaterialsTest {
       openPlanner.invoke(host,date);
       var tasks=ScheduleEntryWhiteBoxTest.components(panel,JCheckBox.class).stream().filter(b->b.getName()!=null&&b.getName().startsWith("daily-task:")).toList();
       ok(tasks.stream().map(JCheckBox::getName).toList().equals(List.of("daily-task:daily-low","daily-task:daily-high")),
-              "checklist did not preserve insertion order or date scope");
+              "same-time checklist tie or date scope changed");
       JTextArea memo=(JTextArea)f(panel,"memo");
       memo.setText("오늘 메모");
       tasks.get(1).doClick(0);
-      ok(checkbox(panel,"daily-task:daily-high").isSelected(),"completion moved the task");
+      ok(checkbox(panel,"daily-task:daily-high").isSelected(),"completion state not updated");
       openPlanner.invoke(host,date.plusDays(1));
       ok(date.plusDays(1).equals(f(host,"plannerDate")),"planner navigation skipped; busy="+folders.isBusy()+", actual="+f(host,"plannerDate")+", target="+date.plusDays(1)+", view="+f(host,"activeView"));
       ok(memo.getText().isEmpty(),"previous note leaked to next day; panel="+f(panel,"date")+", nextModel="+model.dayNote(date.plusDays(1))+", text="+memo.getText());

@@ -263,6 +263,10 @@ public final class Theme {
         return box;
     }
 
+    static Color pastelOutline(Color fill) {
+        return new Color(fill.getRed() * 2 / 3, fill.getGreen() * 2 / 3, fill.getBlue() * 2 / 3);
+    }
+
     public static JPanel transparent(LayoutManager layout) {
         JPanel panel = new JPanel(layout);
         panel.setOpaque(false);

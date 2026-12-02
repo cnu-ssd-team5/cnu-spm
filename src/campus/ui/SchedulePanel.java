@@ -37,11 +37,12 @@ final class SchedulePanel {
     private final JPanel dateBar = Theme.transparent(new BorderLayout(8, 0));
     private final JPanel dateSlot = Theme.transparent(new BorderLayout());
     private final JPanel collapseSlot = Theme.transparent(new BorderLayout());
-    private final JPanel tasks = Theme.transparent(new GridLayout(0,1,0,8));
+    private final JPanel tasks = Theme.transparent(new GridBagLayout());
     private final JCheckBox showCompleted = Theme.checkBox("완료 항목 보기", false);
     private final JPanel movement = Theme.transparent(new GridLayout(0,1,0,8));
     private final JPanel courses = Theme.transparent(new GridBagLayout());
     private final JButton addTask;
+    private final JButton addGoal;
     private final JButton allMaterials;
     private final JPanel schedule = new JPanel(new GridBagLayout()) {
         @Override public Dimension getPreferredSize() {
@@ -58,6 +59,10 @@ final class SchedulePanel {
         addEvent.setBorder(BorderFactory.createEmptyBorder(4,4,4,4));addEvent.setToolTipText("일정 추가");
         addTask=Theme.quietButton("+ 추가","planner",()->{if(frame!=null)frame.editDeadline(null,date,true);});
         addTask.setIcon(null);addTask.setForeground(Theme.BLUE);addTask.setBorder(BorderFactory.createEmptyBorder(4,4,4,4));
+        addTask.getAccessibleContext().setAccessibleName("과제·할일 마감 추가");
+        addGoal=Theme.quietButton("+ 추가","planner",()->{if(frame!=null)frame.editDeadline(null,date,false);});addGoal.setIcon(null);
+        addGoal.setForeground(Theme.BLUE);addGoal.setBorder(BorderFactory.createEmptyBorder(4,4,4,4));
+        addGoal.getAccessibleContext().setAccessibleName("선택일 목표 추가");
         JPanel stack=new JPanel(new GridBagLayout()){
             @Override public Dimension getPreferredSize(){return new Dimension(0,super.getPreferredSize().height);}
         };
@@ -83,7 +88,7 @@ final class SchedulePanel {
         JPanel taskContent=Theme.transparent(new BorderLayout(0,8));
         JPanel taskFilter=Theme.transparent(new FlowLayout(FlowLayout.RIGHT,0,0));taskFilter.add(showCompleted);
         taskContent.add(taskFilter,BorderLayout.NORTH);taskContent.add(tasks,BorderLayout.CENTER);
-        c.gridy++;stack.add(section("planner",Theme.heading("과제·할일",17),addTask,taskContent),c);
+        c.gridy++;stack.add(section("planner",Theme.heading("과제·할일",17),null,taskContent),c);
         c.gridy++;stack.add(section("pin",Theme.heading("이동 정보",17),null,movement),c);
         allMaterials=Theme.quietButton("전체보기","chevron",()->{if(frame!=null)frame.openMaterials();});
         allMaterials.setFont(Theme.font(11,Font.PLAIN));allMaterials.setBorder(BorderFactory.createEmptyBorder(4,0,4,0));
@@ -198,16 +203,53 @@ final class SchedulePanel {
         tasks.removeAll();List<Deadline> candidates=visibleTasks(date);
         List<Deadline> items=candidates.stream().filter(task->showCompleted.isSelected()||!task.completed())
                 .sorted(Comparator.comparing(Deadline::completed)).toList();
-        if(items.isEmpty())tasks.add(Theme.label(candidates.isEmpty()?"예정된 할 일이 없습니다.":"모든 과제·할일을 완료했습니다.",12,Theme.MUTED));
-        for(Deadline item:items){
-            JPanel row=Theme.transparent(new BorderLayout(4,0));
-            JCheckBox done=Theme.checkBox(item.displayTitle(),item.completed());done.setName("summary-task:"+item.id());
-            done.setOpaque(false);done.setFont(Theme.font(12,Font.PLAIN));done.setForeground(item.completed()?Theme.MUTED:Theme.INK);
-            done.setToolTipText(item.displayTitle()+" · "+item.taskCategory());done.setEnabled(frame!=null);
-            done.addActionListener(e->frame.toggleDailyTask(item));row.add(done,BorderLayout.CENTER);
-            JLabel due=Theme.label(item.completed()?"완료":item.deadlineLinked()?"D"+(java.time.temporal.ChronoUnit.DAYS.between(date,item.date())==0?"-day":"-"+java.time.temporal.ChronoUnit.DAYS.between(date,item.date())):"",10,item.completed()?Theme.MUTED:Theme.TODAY_TEXT);
-            row.add(due,BorderLayout.EAST);tasks.add(row);
+        List<Deadline> goals=items.stream().filter(task->!task.deadlineLinked())
+                .sorted(Comparator.comparing(Deadline::completed).thenComparingInt(task->task.plannedTime()==null?1440:task.plannedTime().startMinute())).toList();
+        List<Deadline> deadlines=items.stream().filter(Deadline::deadlineLinked)
+                .sorted(Comparator.comparing(Deadline::completed).thenComparing(Deadline::date).thenComparing(Deadline::displayTitle)).toList();
+        GridBagConstraints row=new GridBagConstraints();row.gridx=0;row.gridy=0;row.weightx=1;row.fill=GridBagConstraints.HORIZONTAL;
+        tasks.add(taskGroup("선택일 목표", "summary-goals", goals, addGoal, candidates.stream().anyMatch(task->!task.deadlineLinked())),row);
+        row.gridy++;row.insets=new Insets(12,0,0,0);
+        JPanel dueGroup=taskGroup("과제·할일 마감", "summary-deadlines", deadlines, addTask, candidates.stream().anyMatch(Deadline::deadlineLinked));
+        dueGroup.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(1,0,0,0,Theme.LINE),BorderFactory.createEmptyBorder(12,0,0,0)));
+        tasks.add(dueGroup,row);
+    }
+
+    private JPanel taskGroup(String title,String name,List<Deadline> items,JButton add,boolean hasItems){
+        JPanel group=Theme.transparent(new BorderLayout(0,8));group.setName(name);
+        JPanel heading=Theme.transparent(new BorderLayout(4,0));
+        JLabel caption=Theme.heading(title+" · "+items.size(),12);caption.setName(name+"-title");
+        heading.add(caption,BorderLayout.CENTER);heading.add(add,BorderLayout.EAST);group.add(heading,BorderLayout.NORTH);
+        JPanel rows=Theme.transparent(new GridLayout(0,1,0,8));
+        for(Deadline item:items)rows.add(taskRow(item));
+        if(items.isEmpty())rows.add(Theme.label(hasItems?"모든 항목을 완료했습니다.":name.equals("summary-goals")?"등록된 목표가 없습니다.":"예정된 마감이 없습니다.",11,Theme.MUTED));
+        group.add(rows,BorderLayout.CENTER);return group;
+    }
+
+    private JPanel taskRow(Deadline item){
+        JPanel row=Theme.transparent(new BorderLayout(4,0));
+        JCheckBox done=Theme.checkBox(item.displayTitle(),item.completed());done.setName("summary-task:"+item.id());
+        done.setOpaque(false);done.setFont(Theme.font(12,Font.PLAIN));done.setForeground(item.completed()?Theme.MUTED:Theme.INK);
+        done.setToolTipText("<html>"+Theme.html(item.displayTitle())+" · "+(item.deadlineLinked()?item.taskCategory():"선택일 목표")+"</html>");
+        done.setEnabled(frame!=null);done.addActionListener(e->frame.toggleDailyTask(item));row.add(done,BorderLayout.CENTER);
+        if(!item.deadlineLinked()){
+            Color color=item.completed()?Theme.LINE:new Color(item.color().rgb());
+            done.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0,4,0,0,color),BorderFactory.createEmptyBorder(0,4,0,0)));
+            done.setBorderPainted(true);
+            String time=item.plannedTime()==null?"시간 미지정":TimePicker.display(item.plannedTime().start())+"–"+TimePicker.display(item.plannedTime().end());
+            JLabel clock=Theme.label(time,10,Theme.MUTED);clock.setName("summary-time:"+item.id());
+            clock.setBorder(BorderFactory.createEmptyBorder(4,8,0,0));
+            JButton edit=Theme.button("수정",false,()->frame.editDeadline(item,item.plannerDate(),false));
+            edit.setName("summary-edit:"+item.id());edit.setEnabled(frame!=null);
+            edit.setFont(Theme.font(11,Font.PLAIN));edit.setBorder(BorderFactory.createEmptyBorder(4,8,4,8));
+            edit.getAccessibleContext().setAccessibleName(item.displayTitle()+" 수정");
+            edit.setToolTipText("목표·시간·우선순위·색상·내용 수정");
+            JPanel footer=Theme.transparent(new BorderLayout(4,0));footer.add(clock,BorderLayout.CENTER);footer.add(edit,BorderLayout.EAST);
+            row.add(footer,BorderLayout.SOUTH);
         }
+        long days=java.time.temporal.ChronoUnit.DAYS.between(date,item.date());
+        JLabel state=Theme.label(item.completed()?"완료":item.deadlineLinked()?days==0?"D-day":"D-"+days:"",10,item.completed()?Theme.MUTED:Theme.TODAY_TEXT);
+        row.add(state,BorderLayout.EAST);return row;
     }
     void showSearchedRoute(RouteDialog.Result result){searchedRoute=result;refreshMovement();panel.revalidate();panel.repaint();}
     private void refreshMovement(){

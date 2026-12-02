@@ -136,7 +136,7 @@ public final class TaskCategoryTest {
             model.putDeadline(new Deadline("todo", "일반 할일", DAY, "memo", true, DAY));
             Path file = output.resolve("roundtrip.xml"); PlannerStore.save(file, model); PlannerModel restored = PlannerStore.load(file);
             ok(restored.deadlines().equals(model.deadlines()) && restored.plannerTasks(DAY).equals(model.plannerTasks(DAY)), "roundtrip changed tasks");
-            String xml = Files.readString(file); ok(xml.contains("version=\"6\"") && xml.contains("taskCategory=\"ASSIGNMENT\"") && !xml.contains("[기초통계학]"), "prefix stored in raw title");
+            String xml = Files.readString(file); ok(xml.contains("version=\"8\"") && xml.contains("taskCategory=\"ASSIGNMENT\"") && !xml.contains("[기초통계학]"), "prefix stored in raw title");
         });
         test("profile-and-shared-export-keep-assignment-metadata", () -> {
             PlannerModel model = model(); model.putDeadline(assignment("task", true));
@@ -236,11 +236,12 @@ public final class TaskCategoryTest {
             try { dialog.getRootPane().getDefaultButton().doClick(); ok(result(dialog).equals(original), "missing course blocked existing assignment edit"); }
             finally { dialog.dispose(); }
         });
-        test("checklist-supports-assignment-category-without-changing-date-link", () -> {
+        test("checklist-hides-category-and-keeps-goal-priority-note", () -> {
             DeadlineDialog dialog = dialog(model(), null, false, DAY);
             try {
-                chooseAssignment(dialog); all(dialog, JTextField.class).get(0).setText("교재 읽기"); dialog.getRootPane().getDefaultButton().doClick();
-                Deadline saved = result(dialog); ok(!saved.deadlineLinked() && saved.date().equals(DAY) && saved.displayTitle().equals("[기초통계학] 교재 읽기"), "category changed checklist workflow");
+                ok(all(dialog, JComboBox.class).stream().noneMatch(box -> "task-category".equals(box.getName()) || "task-course".equals(box.getName())), "checklist still has category or course controls");
+                all(dialog, JTextField.class).get(0).setText("교재 읽기"); dialog.getRootPane().getDefaultButton().doClick();
+                Deadline saved = result(dialog); ok(!saved.deadlineLinked() && saved.date().equals(DAY) && saved.displayTitle().equals("교재 읽기") && saved.taskCategory() == TaskCategory.TODO, "category changed checklist workflow");
             } finally { dialog.dispose(); }
         });
         test("month-planner-and-sidebar-use-same-formatted-title", () -> {

@@ -142,7 +142,7 @@ public final class SemesterManagerDialog extends JDialog {
         error.setForeground(Theme.WARNING);
         try {
             Semester semester = new Semester(editingId == null ? UUID.randomUUID().toString() : editingId,
-                    name.getText(), start.date(), end.date());
+                    name.getText(), start.date(), end.date());      //학기 객체 생성
             model.putSemester(semester);
             if (assign.isSelected()) model.assignUnassignedClasses(semester);
             lastSavedId = semester.id();

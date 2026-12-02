@@ -91,10 +91,10 @@ public final class CourseIntegrationTest {
         });
         test("current-xml-restores-course-times-and-cancellation",()->{
             Fixture f=new Fixture();Course course=f.merge();f.model.toggleCancellation("wed",MONDAY.plusDays(2));Path file=Files.createTempFile(output,"course-",".xml");PlannerStore.save(file,f.model);PlannerModel restored=PlannerStore.load(file);
-            ok(Files.readString(file).contains("version=\"6\"")&&restored.course("mon").id().equals(course.id())&&restored.course("wed").sessions().size()==2,"course XML lost");ok(restored.event("wed").end().getHour()==14&&restored.occurrences(MONDAY.plusDays(2)).get(0).canceled(),"session details lost");
+            ok(Files.readString(file).contains("version=\"8\"")&&restored.course("mon").id().equals(course.id())&&restored.course("wed").sessions().size()==2,"course XML lost");ok(restored.event("wed").end().getHour()==14&&restored.occurrences(MONDAY.plusDays(2)).get(0).canceled(),"session details lost");
         });
         test("old-version-four-still-loads-without-automatic-merge",()->{
-            Fixture f=new Fixture();Path file=Files.createTempFile(output,"old-course-",".xml");PlannerStore.save(file,f.model);Files.writeString(file,Files.readString(file).replace("version=\"6\"","version=\"4\""));PlannerModel restored=PlannerStore.load(file);ok(restored.courses().size()==2&&restored.courseLinks().isEmpty(),"old schedules incorrectly merged");
+            Fixture f=new Fixture();Path file=Files.createTempFile(output,"old-course-",".xml");PlannerStore.save(file,f.model);Files.writeString(file,Files.readString(file).replace("version=\"8\"","version=\"4\""));PlannerModel restored=PlannerStore.load(file);ok(restored.courses().size()==2&&restored.courseLinks().isEmpty(),"old schedules incorrectly merged");
         });
         test("shared-export-and-repeat-import-keep-one-course",()->{
             Fixture f=new Fixture();f.merge();Path file=Files.createTempFile(output,"shared-course-",".xml");PlannerStore.saveSharedSchedule(file,f.model);PlannerModel incoming=PlannerStore.load(file),target=new PlannerModel();target.mergeFrom(incoming);String id=target.course("mon").id();target.mergeFrom(incoming);
